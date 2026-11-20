@@ -1,0 +1,14 @@
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+server/.env
+server/*.db
+server/*.db-*
+server/.logo_cache
+web/dist
+contracts/out
+contracts/cache
+ss
+.git
+.DS_Store

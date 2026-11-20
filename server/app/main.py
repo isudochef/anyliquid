@@ -1,0 +1,278 @@
+"""HTTP API. Run: .venv/bin/uvicorn app.main:app --port 8000"""
+
+import asyncio
+import json
+import logging
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth, cash, gasless, logos, rails, router
+from .accounts import Accounts
+from .config import settings
+from .db import db
+from .jobs import JobRunner
+from .venues.live_feed import LiveFeed
+from .venues.market_data import MarketHub
+from .venues.registry import VENUES
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+for noisy in ("httpx", "urllib3"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
+
+hub = MarketHub(list(VENUES))
+acc = Accounts(hub)
+rails.hub = hub                     # live prices for fee conversion
+feed = LiveFeed(hub)
+runner = JobRunner(acc)
+reconciler = cash.Reconciler(acc)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    await hub.start()
+    reconciler.start(runner.active_ids)
+    yield
+    await feed.close()
+    await hub.close()
+
+
+app = FastAPI(title="Perps Aggregator", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+# ---- models ----------------------------------------------------------------
+class NonceReq(BaseModel):
+    address: str
+
+
+class LoginReq(BaseModel):
+    address: str
+    signature: str
+    email: str | None = None
+    privy_token: str | None = None
+
+
+class SolanaLinkReq(BaseModel):
+    address: str
+    signature_b64: str
+
+
+class QuoteReq(BaseModel):
+    asset: str
+    side: str = Field(pattern="^(buy|sell)$")
+    margin: float = Field(gt=0)
+    leverage: float = Field(ge=1, le=100)
+
+
+class TradeReq(QuoteReq):
+    venue: str | None = None
+
+
+class CloseReq(BaseModel):
+    venue: str
+    asset: str
+
+
+class WithdrawReq(BaseModel):
+    venue: str | None = None
+
+
+class ActionReq(BaseModel):
+    results: dict | None = None
+    error: str | None = None
+
+
+class FaucetReq(BaseModel):
+    amount: float = Field(default=settings.paper_faucet_usd, gt=0, le=100_000)
+
+
+# ---- public ----------------------------------------------------------------
+@app.get("/api/config")
+def config():
+    return {"mode": settings.mode, "privy_app_id": settings.privy_app_id or None,
+            "hub_chain": "Arbitrum", "hub_asset": "USDC",
+            "venues": [{"id": v.id, "name": v.name, "chain": v.chain, "settle": v.settle,
+                        "taker_bps": v.taker_bps, "live": v.live, "notes": list(v.notes),
+                        "rails": {k: r.__dict__ for k, r in v.rails.items()}}
+                       for v in VENUES.values()],
+            "paper_time_scale": settings.paper_time_scale,
+            "gasless": gasless.enabled(),
+            "max_trade_usd": settings.max_trade_usd if settings.live else None}
+
+
+@app.post("/api/auth/nonce")
+def nonce(req: NonceReq):
+    n = auth.new_nonce(req.address)
+    return {"message": auth.login_message(req.address, n)}
+
+
+@app.post("/api/auth/login")
+def login(req: LoginReq):
+    return auth.login(req.address, req.signature, req.email, req.privy_token)
+
+
+@app.post("/api/auth/solana/nonce")
+def solana_nonce(user=Depends(auth.current_user)):
+    n = auth.new_nonce("sol:" + str(user["id"]))
+    return {"message": auth.solana_link_message(user["address"], n)}
+
+
+@app.post("/api/auth/solana")
+def solana_link(req: SolanaLinkReq, user=Depends(auth.current_user)):
+    """Bind the user's Privy Solana wallet (Pacifica account owner)."""
+    auth.link_solana(user, req.address, req.signature_b64)
+    return {"ok": True, "solana_address": req.address}
+
+
+@app.get("/api/logo/{asset}")
+async def logo(asset: str):
+    await hub.ready.wait()
+    a = hub.asset(asset)
+    if not a:
+        raise HTTPException(404)
+    hl = a.markets.get("hyperliquid")
+    got = await logos.get(a.key, hl.native if hl else None, a.category == "tradfi")
+    if not got:
+        raise HTTPException(404)
+    body, ct = got
+    return Response(body, media_type=ct, headers={
+        "Cache-Control": "public, max-age=604800",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+        "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/live/{asset}")
+async def live(asset: str, request: Request, venue: str | None = None):
+    """Server-sent events: order books + mark/index/OI/funding for `asset` on
+    every venue listing it, pushed ~4x a second while the client is connected."""
+    await hub.ready.wait()
+    try:
+        sub = await feed.subscribe(asset, venue)
+    except KeyError:
+        raise HTTPException(404, f"unknown asset {asset}")
+
+    async def events():
+        seen = -1
+        try:
+            while not await request.is_disconnected():
+                if sub.version != seen:
+                    seen = sub.version
+                    yield f"data: {json.dumps(feed.snapshot(sub), default=float)}\n\n"
+                else:
+                    yield ": ping\n\n"
+                await asyncio.sleep(0.25)
+        finally:
+            feed.unsubscribe(sub)
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/markets")
+async def markets():
+    await hub.ready.wait()
+    return {"updated_at": hub.updated_at, "assets": hub.listing()}
+
+
+# ---- authed ----------------------------------------------------------------
+@app.get("/api/me")
+def me(user=Depends(auth.current_user)):
+    return {"user": user,
+            "venues": {v: {k: va[k] for k in ("status", "agent_address")}
+                       for v in VENUES for va in [db.venue_account(user["id"], v)]}}
+
+
+@app.get("/api/portfolio")
+async def portfolio(user=Depends(auth.current_user)):
+    states = await acc.states(user)
+    cash_bal = await acc.cash(user)
+    transit = cash.in_transit(user["id"])
+    venue_equity = sum(s.equity for s in states.values())
+    positions = [p.to_dict() for s in states.values() for p in s.positions]
+    return {"cash": cash_bal, "spendable": max(0.0, cash_bal - cash.reserved(user["id"])),
+            "in_transit": transit, "transfers": cash.pending_moves(user["id"]),
+            "equity": cash_bal + transit + venue_equity, "venue_equity": venue_equity,
+            "upnl": sum(p["upnl"] for p in positions),
+            "venues": {v: {**s.to_dict(), "name": VENUES[v].name,
+                           "status": db.venue_account(user["id"], v)["status"]}
+                       for v, s in states.items()},
+            "positions": positions,
+            "pending_jobs": [j.to_dict() for j in runner.jobs.values()
+                             if j.user["id"] == user["id"] and j.status in ("running", "action_required")]}
+
+
+@app.post("/api/quote")
+async def quote(req: QuoteReq, user=Depends(auth.current_user)):
+    try:
+        return await router.quote(acc, user, req.asset, req.side, req.margin, req.leverage)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/trade")
+async def trade(req: TradeReq, user=Depends(auth.current_user)):
+    if req.venue and req.venue not in VENUES:
+        raise HTTPException(400, "unknown venue")
+    return runner.submit(user, "trade", req.model_dump()).to_dict()
+
+
+@app.post("/api/close")
+async def close(req: CloseReq, user=Depends(auth.current_user)):
+    return runner.submit(user, "close", req.model_dump()).to_dict()
+
+
+@app.post("/api/withdraw")
+async def withdraw(req: WithdrawReq, user=Depends(auth.current_user)):
+    return runner.submit(user, "withdraw", req.model_dump()).to_dict()
+
+
+@app.get("/api/jobs/{job_id}")
+def job(job_id: str, user=Depends(auth.current_user)):
+    try:
+        return runner.get(job_id, user).to_dict()
+    except KeyError:
+        raise HTTPException(404, "job not found")
+
+
+@app.post("/api/jobs/{job_id}/action")
+def job_action(job_id: str, req: ActionReq, user=Depends(auth.current_user)):
+    try:
+        runner.get(job_id, user).resolve(req.model_dump())
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/activity")
+def activity(user=Depends(auth.current_user)):
+    return {"moves": db.q("SELECT * FROM moves WHERE user_id=? ORDER BY id DESC LIMIT 50",
+                          (user["id"],)),
+            "orders": db.q("SELECT * FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50",
+                           (user["id"],))}
+
+
+@app.post("/api/paper/faucet")
+def faucet(req: FaucetReq, user=Depends(auth.current_user)):
+    if settings.live:
+        raise HTTPException(400, "faucet is paper-mode only")
+    acc.paper.credit(user["id"], "cash", req.amount)
+    db.x("INSERT INTO moves(user_id, src, dst, amount, fee, rail, status, created_at, done_at) "
+         "VALUES (?,?,?,?,?,?,?,?,?)",
+         (user["id"], "external", "cash", req.amount, 0, "paper_faucet", "done",
+          time.time(), time.time()))
+    return {"cash": acc.paper.balance(user["id"], "cash")}
+
+
+# Serve the built web app (web/dist) from the same origin when present.
+_dist = Path(__file__).resolve().parents[2] / "web" / "dist"
+if _dist.exists():
+    app.mount("/", StaticFiles(directory=_dist, html=True), name="web")

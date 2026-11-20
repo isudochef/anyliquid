@@ -1,0 +1,94 @@
+// One wallet interface for the app. Two implementations:
+//  - Privy embedded wallet (email/passkey/social login, no seed phrase), used
+//    when the server advertises a PRIVY_APP_ID.
+//  - Dev wallet: a local key per email in localStorage. Paper mode only; it lets
+//    the whole flow run without a Privy app.
+import {
+  createPublicClient, createWalletClient, custom, http, type Hex, type WalletClient,
+} from "viem";
+import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
+import { arbitrum } from "viem/chains";
+
+export type TypedData = {
+  domain: Record<string, unknown>;
+  types: Record<string, { name: string; type: string }[]>;
+  primaryType: string;
+  message: Record<string, unknown>;
+};
+export type Tx = { chainId: number; to: string; data: string; value: string; label?: string };
+
+// Solana side of the embedded wallet (Pacifica). Bytes in, bytes out.
+export interface SolanaSigner {
+  address: string;
+  signMessage(message: Uint8Array): Promise<Uint8Array>;
+  signTransaction(tx: Uint8Array): Promise<Uint8Array>;
+}
+
+export interface Wallet {
+  address: `0x${string}`;
+  kind: "privy" | "dev";
+  signMessage(message: string): Promise<Hex>;
+  signTypedData(td: TypedData): Promise<Hex>;
+  sendTransaction(tx: Tx): Promise<Hex>;
+  solana?: SolanaSigner;
+}
+
+export const b64 = {
+  decode: (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0)),
+  encode: (b: Uint8Array) => btoa(String.fromCharCode(...b)),
+};
+
+export const arbClient = createPublicClient({ chain: arbitrum, transport: http() });
+
+export function devWallet(email: string): Wallet {
+  const slot = `devwallet:${email.toLowerCase()}`;
+  let key: Hex | null = null;
+  try { key = localStorage.getItem(slot) as Hex | null; } catch { /* storage blocked */ }
+  if (!key) {
+    key = generatePrivateKey();
+    try { localStorage.setItem(slot, key); } catch { /* session-only key */ }
+  }
+  const account = privateKeyToAccount(key);
+  return {
+    address: account.address, kind: "dev",
+    signMessage: (message) => account.signMessage({ message }),
+    signTypedData: (td) => account.signTypedData(td as never),
+    sendTransaction: async () => {
+      throw new Error("The dev wallet cannot send transactions. Use Privy for live mode.");
+    },
+  };
+}
+
+type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
+
+export async function privyWallet(w: {
+  address: string; getEthereumProvider(): Promise<Eip1193>; switchChain(id: number): Promise<void>;
+}): Promise<Wallet> {
+  const provider = await w.getEthereumProvider();
+  const address = w.address as `0x${string}`;
+  const client: WalletClient = createWalletClient({ account: address, chain: arbitrum,
+    transport: custom(provider) });
+  const selfPaid = async (tx: Tx): Promise<Hex> => {
+    await w.switchChain(tx.chainId);
+    return client.sendTransaction({
+      account: address, chain: arbitrum, to: tx.to as Hex, data: tx.data as Hex,
+      value: BigInt(tx.value || "0"),
+    });
+  };
+  return {
+    address, kind: "privy",
+    signMessage: (message) => client.signMessage({ account: address, message }),
+    signTypedData: (td) => client.signTypedData({ account: address, ...td } as never),
+    // Only used when the server has no gasless relayer: the wallet pays its
+    // own gas. With gasless on, deposits arrive as a signature request instead.
+    sendTransaction: async (tx) => {
+      const eth = await arbClient.getBalance({ address });
+      if (eth === 0n) throw new Error("This deposit needs a little ETH on Arbitrum for gas "
+        + "(gasless deposits are not switched on).");
+      const hash = await selfPaid(tx);
+      const rc = await arbClient.waitForTransactionReceipt({ hash });
+      if (rc.status !== "success") throw new Error(`transaction reverted: ${hash}`);
+      return hash;
+    },
+  };
+}

@@ -1,0 +1,16 @@
+# Venue access follows funding-rate-arbitrage/scanner: ccxt for market data and
+# Hyperliquid orders (same pinned version as the scanner's requirements.lock),
+# the official lighter-sdk for Lighter signing (ships its own Go signer).
+ccxt==4.5.64
+lighter-sdk==1.1.2
+eth-account==0.13.7
+fastapi==0.163.0
+uvicorn[standard]==0.54.0
+httpx==0.28.1
+cryptography==50.0.2
+PyJWT==2.15.1
+pydantic==2.14.3
+# Pacifica (Solana): deposit tx building, ed25519 verification
+solders==0.29.0
+base58==2.1.1
+pytest>=8

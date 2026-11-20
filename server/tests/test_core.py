@@ -1,0 +1,306 @@
+"""Offline unit tests: no network. Run: .venv/bin/python -m pytest -q"""
+
+import os
+import tempfile
+
+os.environ["DB_PATH"] = tempfile.mktemp(suffix=".db")
+os.environ["APP_MODE"] = "paper"
+
+import asyncio  # noqa: E402
+
+import pytest  # noqa: E402
+from eth_account import Account  # noqa: E402
+from eth_account.messages import encode_typed_data  # noqa: E402
+
+from app import rails  # noqa: E402
+from app.venues import hyperliquid_live  # noqa: E402
+from app.venues.market_data import Asset, MarketHub, VenueMarket, walk_book  # noqa: E402
+from app.venues.paper import PaperBroker  # noqa: E402
+
+
+def test_walk_book_vwap_and_partial():
+    asks = [[100, 1], [101, 1], [102, 1]]
+    avg, filled = walk_book(asks, 2)
+    assert filled == 2 and avg == pytest.approx(100.5)
+    avg, filled = walk_book(asks, 5)
+    assert filled == 3 and avg == pytest.approx(101)
+
+
+class FakeEx:
+    def __init__(self, markets):
+        self.markets = markets
+
+
+def _m(sym, base, settle="USDC", info=None, lev=10):
+    return {"symbol": sym, "base": base, "settle": settle, "swap": True, "active": True,
+            "id": sym, "info": info or {}, "limits": {"leverage": {"max": lev}}}
+
+
+def test_catalog_merges_kprefix_hip3_and_filters_settle():
+    hub = MarketHub(["hyperliquid", "lighter", "aster"])
+    hub.ex = {
+        "hyperliquid": FakeEx({
+            "KPEPE/USDC:USDC": _m("KPEPE/USDC:USDC", "KPEPE"),
+            "KAITO/USDC:USDC": _m("KAITO/USDC:USDC", "KAITO"),
+            "XYZ-TSLA/USDC:USDC": _m("XYZ-TSLA/USDC:USDC", "XYZ-TSLA",
+                                     info={"dex": "xyz", "name": "xyz:TSLA", "dayNtlVlm": "5"}),
+            "FLX-TSLA/USDC:USDC": _m("FLX-TSLA/USDC:USDC", "FLX-TSLA",
+                                     info={"dex": "flx", "name": "flx:TSLA", "dayNtlVlm": "1"})}),
+        "lighter": FakeEx({"1000PEPE/USDC:USDC": _m("1000PEPE/USDC:USDC", "1000PEPE"),
+                           "TSLA/USDC:USDC": _m("TSLA/USDC:USDC", "TSLA")}),
+        "aster": FakeEx({"TSLA/USDT:USDT": _m("TSLA/USDT:USDT", "TSLA", "USDT"),
+                         "TSLA/USD1:USD1": _m("TSLA/USD1:USD1", "TSLA", "USD1")}),
+    }
+    hub._build_catalog()
+    assert set(hub.assets["1000PEPE"].markets) == {"hyperliquid", "lighter"}
+    assert "KAITO" in hub.assets                       # real K-ticker untouched
+    tsla = hub.assets["TSLA"]
+    assert tsla.category == "tradfi"
+    assert tsla.markets["hyperliquid"].native == "xyz:TSLA"   # most liquid HIP-3 dex wins
+    assert tsla.markets["aster"].symbol == "TSLA/USDT:USDT"   # USD1 market filtered out
+
+
+class StubHub:
+    def __init__(self, book):
+        self._book = book
+        self.assets = {"BTC": Asset("BTC", markets={
+            "lighter": VenueMarket("lighter", "BTC/USDC:USDC", "1", mark=100.0, max_leverage=50)})}
+
+    def market(self, key, venue):
+        a = self.assets.get(key)
+        return a.markets.get(venue) if a else None
+
+    async def book(self, venue, symbol, limit=50):
+        return self._book
+
+
+def test_paper_fill_margin_and_realized_pnl():
+    hub = StubHub({"bids": [[99.9, 100]], "asks": [[100.1, 100]]})
+    pb = PaperBroker(hub)
+    uid = 4242
+    pb.credit(uid, "lighter", 10)
+
+    async def go():
+        # 10x on $10 collateral: $100 notional fits, $200 does not
+        too_big = await pb.place(uid, "lighter", "BTC", "buy", notional=200, leverage=10)
+        assert not too_big.ok and "insufficient margin" in too_big.error
+        f = await pb.place(uid, "lighter", "BTC", "buy", notional=90, leverage=10)
+        assert f.ok and f.avg_px == pytest.approx(100.1) and f.fee == 0   # lighter: 0 fees
+        hub._book = {"bids": [[110, 100]], "asks": [[110.2, 100]]}
+        hub.assets["BTC"].markets["lighter"].mark = 110.1
+        c = await pb.place(uid, "lighter", "BTC", "sell", qty=f.size, reduce_only=True)
+        assert c.ok
+        assert c.raw["realized_pnl"] == pytest.approx(f.size * (110 - 100.1))
+        acct = await pb.account(uid, "lighter")
+        assert not acct.positions
+        assert acct.equity == pytest.approx(10 + f.size * 9.9)
+    asyncio.run(go())
+
+
+def test_hl_onboarding_typed_data_roundtrip():
+    user, agent = Account.create(), Account.create()
+    req = hyperliquid_live.onboarding_requests(agent.address)[0]
+    td = req["typed_data"]
+    assert td["primaryType"] == "HyperliquidTransaction:ApproveAgent"
+    assert req["action"]["agentAddress"] == agent.address
+    full = {**td, "types": {**td["types"], "EIP712Domain": hyperliquid_live._DOMAIN_TYPES}}
+    sig = user.sign_message(encode_typed_data(full_message=full)).signature.hex()
+    hyperliquid_live.verify_signer(td, sig, user.address)        # ok
+    with pytest.raises(ValueError):
+        hyperliquid_live.verify_signer(td, sig, agent.address)   # wrong signer
+
+
+def test_erc20_transfer_calldata():
+    tx = rails.erc20_transfer("0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+                              "0x00000000000000000000000000000000000000aa", 12.5)
+    assert tx["data"].startswith("0xa9059cbb")
+    assert tx["data"].endswith(hex(12_500_000)[2:].rjust(64, "0"))
+    assert len(tx["data"]) == 2 + 8 + 64 + 64
+
+
+# ---- rails / drivers -------------------------------------------------------
+from app import cash  # noqa: E402
+from app.venues import aster_live, pacifica_live  # noqa: E402
+
+
+def test_aster_deposit_calldata():
+    user = "0x00000000000000000000000000000000000000aa"
+    approve, dep = aster_live.deposit_transactions(user, 25)
+    assert approve["to"].lower() == "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
+    assert approve["data"][:10] == "0x095ea7b3" and aster_live.BRIDGE.lower()[2:] in approve["data"]
+    assert dep["to"] == aster_live.BRIDGE
+    body = dep["data"][10:]
+    words = [body[i:i + 64] for i in range(0, len(body), 64)]
+    assert dep["data"][:10] == "0xcf4a0c5e" and len(words) == 4
+    assert words[1].endswith("aa")                 # forAddress = the user
+    assert int(words[2], 16) == 25_000_000         # 6-decimal USDC
+    assert int(words[3], 16) == 0                  # broker 0 = futures
+
+
+def test_aster_agent_message_order():
+    params, td = aster_live.agent_registration("0xUSER", "0xAGENT")
+    msg = td["message"]["msg"]
+    keys = [kv.split("=")[0] for kv in msg.split("&")]
+    assert keys == ["user", "nonce", "agentName", "agentAddress", "expired", "signatureChainId",
+                    "canSpotTrade", "canPerpTrade", "canWithdraw", "ipWhitelist"]
+    assert "canWithdraw=false" in msg and td["domain"]["chainId"] == 56
+
+
+def test_pacifica_deposit_instruction_layout():
+    from solders.keypair import Keypair
+    owner = Keypair().pubkey()
+    ix = pacifica_live.deposit_instruction(owner, 12.5)
+    assert ix.program_id == pacifica_live.PROGRAM_ID
+    assert len(ix.data) == 16 and int.from_bytes(bytes(ix.data)[8:], "little") == 12_500_000
+    metas = ix.accounts
+    assert len(metas) == 10 and metas[0].pubkey == owner and metas[0].is_signer
+    assert metas[1].pubkey == pacifica_live.ata(owner) and metas[1].is_writable
+    assert metas[3].pubkey == pacifica_live.VAULT
+
+
+def test_reservations_and_in_transit():
+    uid = 9191
+    r1 = cash.reserve(uid, 40, "job-a")
+    r2 = cash.reserve(uid, 25, "job-b")
+    assert cash.reserved(uid) == pytest.approx(65)
+    m = cash.open_move(uid, "cash", "aster", 40, 0.05, "aster_bridge", "job-a", receive=39.95)
+    assert cash.in_transit(uid) == 0                       # not sent yet
+    cash.release(r1, "consumed")
+    cash.update_move(m, sent=True)
+    assert cash.reserved(uid) == pytest.approx(25)
+    assert cash.in_transit(uid) == pytest.approx(39.95)
+    cash.update_move(m, "done")
+    cash.release(r2)
+    assert cash.in_transit(uid) == 0 and cash.reserved(uid) == 0
+
+
+def test_network_fee_same_for_every_venue(monkeypatch):
+    import dataclasses
+    monkeypatch.setattr(rails, "settings", dataclasses.replace(
+        rails.settings, fee_address="0x00000000000000000000000000000000000000fe", network_fee_usd=0.02))
+
+    async def go():
+        for venue in ("aster", "lighter"):           # model-priced rails, no network calls
+            q = (await rails.quote(venue, 20, account_exists=False)).to_dict()
+            assert q["network_fee"] == 0.02
+            assert q["deposit"] == pytest.approx(q["send"] - 0.02)
+            assert q["receive"] <= q["deposit"]
+            assert q["fee"] == pytest.approx(q["send"] - q["receive"])
+            txs = rails.with_network_fee(q, [{"to": "0xdep", "data": "0x", "value": "0", "chainId": 42161}])
+            assert len(txs) == 2 and txs[0]["to"] == "0xdep"     # deposit first, fee last
+            assert txs[1]["to"].lower() == "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
+            assert txs[1]["data"].endswith(hex(20_000)[2:].rjust(64, "0"))
+    asyncio.run(go())
+
+
+def test_pacifica_network_fee_adds_solana_fee(monkeypatch):
+    import dataclasses
+
+    async def no_relay(*a):
+        return None
+
+    async def sol():
+        return 200.0
+    monkeypatch.setattr(rails, "_relay_cost", no_relay)
+    monkeypatch.setattr(rails, "sol_usd", sol)
+    monkeypatch.setattr(rails, "settings", dataclasses.replace(
+        rails.settings, fee_address="0x00000000000000000000000000000000000000fe",
+        network_fee_usd=0.02, solana_fee_payer_key="x"))
+
+    async def go():
+        pac = (await rails.quote("pacifica", 20, account_exists=True)).to_dict()
+        ast = (await rails.quote("aster", 20, account_exists=True)).to_dict()
+        assert ast["network_fee"] == pytest.approx(0.02)
+        assert pac["network_fee"] == pytest.approx(0.02 + 10_000 / 1e9 * 200)   # + $0.002
+        assert pac["deposit"] == pytest.approx(pac["send"] - pac["network_fee"])
+    asyncio.run(go())
+
+
+def test_sol_price_sources(monkeypatch):
+    import time as _t
+
+    class H:
+        updated_at = _t.time()
+        assets = {"SOL": Asset("SOL", markets={v: VenueMarket(v, "SOL", "SOL", mark=m) for v, m in
+                                                (("a", 74.0), ("b", 75.0), ("c", 90.0))})}
+    monkeypatch.setattr(rails, "hub", H())
+    assert asyncio.run(rails.sol_usd()) == 75.0                 # median across venues
+
+    class Boom:
+        def __init__(self, *a, **k): raise RuntimeError("offline")
+    H.updated_at = 0                                             # hub stale
+    monkeypatch.setattr(rails.httpx, "AsyncClient", Boom)       # HL API down
+    assert asyncio.run(rails.sol_usd()) == 75.0                 # last known
+    monkeypatch.setattr(rails, "_last_px", {})
+    assert asyncio.run(rails.sol_usd()) is None                 # nothing: no guess
+
+
+def test_plan_pulls_covers_shortfall(monkeypatch):
+    from app import router
+
+    async def pq(venue, amount):
+        on_top = 1.0 if venue == "lighter" else 0.0
+        return {"venue": venue, "name": venue, "fee_in": 0.005, "fee_on_top": on_top,
+                "fee": 0.005 + on_top, "eta_s": 7, "source": "t"}
+    monkeypatch.setattr(rails, "pull_quote", pq)
+    pulls, missing = asyncio.run(router.plan_pulls(7.36, {"hyperliquid": 25.54}))
+    assert missing == 0 and len(pulls) == 1
+    assert pulls[0]["receive"] >= 7.36 and pulls[0]["send"] <= 25.54
+    pulls, missing = asyncio.run(router.plan_pulls(30, {"hyperliquid": 25.54}))
+    assert pulls[0]["send"] == 25.54 and missing == pytest.approx(30 - (25.54 - 0.005), abs=0.01)
+    # Lighter: $1 transfer fee on top, so at most balance - 1 can be sent; cheapest source first
+    pulls, missing = asyncio.run(router.plan_pulls(30, {"lighter": 20.43, "hyperliquid": 15.0}))
+    assert [p["venue"] for p in pulls] == ["hyperliquid", "lighter"]
+    lp = pulls[1]
+    assert lp["send"] <= 20.43 - 1.0 + 1e-9 and lp["fee"] == pytest.approx(lp["fee_in"] + 1.0)
+    assert missing == 0
+
+
+def test_live_book_summary():
+    from app.venues.live_feed import summarize_book
+    b = summarize_book([[100, 2], [99.5, 1], [98, 10]], [[100.2, 1], [100.9, 3], [102, 5]], levels=2)
+    assert b["mid"] == pytest.approx(100.1) and b["spread_bps"] == pytest.approx(0.2 / 100.1 * 1e4)
+    assert len(b["bids"]) == 2
+    assert b["depth_bid_1pct"] == pytest.approx(100 * 2 + 99.5)        # 98 is >1% away
+    assert b["depth_ask_1pct"] == pytest.approx(100.2 + 100.9 * 3)
+    assert summarize_book([], [[1, 1]]) is None
+
+
+def test_aster_withdraw_typed_data_roundtrip():
+    user = Account.create()
+    td = aster_live.withdraw_typed_data(user.address, "10.30", "0.51", 1795000000000000)
+    assert td["domain"]["chainId"] == 42161 and td["message"]["destination"] == user.address
+    assert td["message"]["destination Chain"] == "Arbitrum" and td["message"]["token"] == "USDC"
+    full = {**td, "types": {**td["types"], "EIP712Domain": aster_live._DOMAIN_TYPES}}
+    sig = user.sign_message(encode_typed_data(full_message=full)).signature.hex()
+    aster_live.verify_signer(td, sig, user.address)
+
+
+def test_gasless_intent_and_authorization(monkeypatch):
+    """Deposit txs -> one USDC authorization whose nonce binds the deposit."""
+    import dataclasses
+    from eth_account import Account
+    from eth_account.messages import encode_typed_data
+    from app import gasless
+    from app.config import ARB_USDC
+    from app.venues import aster_live
+    monkeypatch.setattr(gasless, "settings", dataclasses.replace(
+        gasless.settings, gasless_forwarder="0x7701bA3aC760842318bc6C925c38aD762Ddc2E41"))
+    acct = Account.create()
+    target, data, amount = gasless.intent_from_txs(aster_live.deposit_transactions(acct.address, 3.0))
+    assert target.lower() == aster_live.BRIDGE.lower() and amount == 3_000_000 and data[:4].hex() == "cf4a0c5e"
+    t2, d2, a2 = gasless.intent_from_txs([rails.erc20_transfer(ARB_USDC, "0x" + "be" * 20, 2.5)])
+    assert d2 == b"" and a2 == 2_500_000 and t2.lower() == "0x" + "be" * 20
+    with pytest.raises(gasless.GaslessError):     # approve one contract, call another
+        bad = aster_live.deposit_transactions(acct.address, 3.0)
+        gasless.intent_from_txs([bad[0], {**bad[1], "to": "0x" + "11" * 20}])
+    td = gasless.authorization(acct.address, amount, 10_000, target, data, 2_000_000_000)
+    assert td["message"]["value"] == 3_010_000
+    sig = acct.sign_message(encode_typed_data(full_message=td)).signature.hex()
+    assert gasless.recover(td, sig) == acct.address
+    # changing the destination changes the nonce, so the signature no longer fits
+    other = gasless.authorization(acct.address, amount, 10_000, "0x" + "11" * 20, data, 2_000_000_000)
+    assert other["message"]["nonce"] != td["message"]["nonce"]
+    assert gasless.recover(other, sig) != acct.address
+    cd = gasless.deposit_calldata(acct.address, amount, 10_000, target, data, 2_000_000_000, sig)
+    assert cd.startswith("0x" + gasless.DEPOSIT_SELECTOR.hex())

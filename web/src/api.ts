@@ -1,0 +1,59 @@
+// Thin client for the FastAPI server, plus the shapes it returns.
+let token: string | null = null;
+export const setToken = (t: string | null) => { token = t; };
+
+export async function api<T = any>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`/api${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail ? String(data.detail) : `HTTP ${r.status}`);
+  return data as T;
+}
+
+export type VenueInfo = { id: string; name: string; chain: string; settle: string;
+  taker_bps: number; live: boolean; notes: string[];
+  rails: Record<"first" | "repeat", { id: string; label: string; eta_s: number; min_usd: number }> };
+export type Config = { mode: "paper" | "live"; privy_app_id: string | null; gasless?: boolean;
+  venues: VenueInfo[]; paper_time_scale: number; max_trade_usd: number | null };
+export type VenueMarket = { venue: string; symbol: string; mark: number;
+  funding_h: number | null; max_leverage: number };
+export type AssetRow = { asset: string; category: string; price: number;
+  change_24h: number | null; volume_24h: number; max_leverage: number; venues: VenueMarket[] };
+export type Position = { venue: string; asset: string; symbol: string; size: number; entry: number;
+  mark: number | null; leverage: number | null; liq_price: number | null; side: "long" | "short";
+  notional: number; upnl: number; margin: number | null };
+export type VenueState = { venue: string; name: string; exists: boolean; equity: number; free: number;
+  status: string; error: string | null; positions: Position[] };
+export type Transfer = { id: number; src: string; dst: string; amount: number; fee: number; rail: string;
+  status: string; created_at: number; meta: { receive?: number; sent?: boolean } };
+export type Portfolio = { cash: number; spendable: number; in_transit: number; transfers: Transfer[];
+  equity: number; venue_equity: number; upnl: number;
+  venues: Record<string, VenueState>; positions: Position[]; pending_jobs: Job[] };
+export type Rail = { rail: string; label: string; eta_s: number; send: number; receive: number;
+  fee: number; activation_fee: number; source: string };
+export type Route = { venue: string; venue_name: string; symbol: string | null; feasible: boolean;
+  reason: string | null; price: number | null; slippage_bps: number; notional: number; qty: number;
+  fee: number; builder_fee: number; funding_h: number | null; funding_cost: number;
+  free_on_venue: number; margin_needed: number; shortfall: number; rail: Rail | null;
+  sources?: { venue: string; name: string; send: number; fee: number; receive: number; eta_s: number }[];
+  needs_onboarding: boolean; eta_s: number; total_cost: number; slippage_cost: number; price_diff: number;
+  score: number; tags: string[] };
+export type Quote = { asset: string; side: string; margin: number; leverage: number; cash: number;
+  best: string | null; routes: Route[] };
+export type Step = { id: string; label: string; status: "pending" | "running" | "done" | "failed";
+  detail: string | null; eta_s: number | null; started_at: number | null };
+export type Action = { kind: "sign" | "transactions"; label?: string;
+  requests?: { id: string; kind: "typed_data" | "message" | "solana_message" | "solana_transaction";
+    label: string; typed_data?: any; message?: string; message_b64?: string; transaction_b64?: string }[];
+  transactions?: { chainId: number; to: string; data: string; value: string; label?: string }[] };
+export type Job = { id: string; kind: string; status: "running" | "action_required" | "done" | "failed";
+  params: any; steps: Step[]; action: Action | null; result: any; error: string | null };
+export type Move = { id: number; src: string; dst: string; amount: number; fee: number; rail: string;
+  status: string; created_at: number };
+export type Order = { id: number; venue: string; asset: string; side: string; size: number;
+  notional: number; avg_px: number; fee: number; builder_fee: number; reduce_only: number;
+  status: string; error: string | null; created_at: number };

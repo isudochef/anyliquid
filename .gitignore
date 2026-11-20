@@ -1,0 +1,15 @@
+server/.venv/
+server/.env
+server/*.db
+server/*.db-*
+__pycache__/
+.pytest_cache/
+web/node_modules/
+web/dist/
+.DS_Store
+server/.logo_cache/
+ss/
+*.log
+contracts/out/
+contracts/cache/
+web/tsconfig.tsbuildinfo

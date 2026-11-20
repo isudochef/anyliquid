@@ -1,0 +1,104 @@
+"""Runtime configuration, read once from the environment (and server/.env)."""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _load_dotenv() -> None:
+    env = Path(__file__).resolve().parent.parent / ".env"
+    if not env.exists():
+        return
+    for line in env.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.split(" #", 1)[0].split("\t#", 1)[0]   # drop inline comments
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+
+def _f(name: str, default: float) -> float:
+    return float(os.environ.get(name, default))
+
+
+def _b(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).lower() in ("1", "true", "yes")
+
+
+@dataclass(frozen=True)
+class Settings:
+    # "paper": real market data + real fee quotes, simulated venue accounts and
+    # rails. "live": real orders and real deposits (mainnet). See README.
+    mode: str = os.environ.get("APP_MODE", "paper").lower()
+    db_path: str = os.environ.get(
+        "DB_PATH", str(Path(__file__).resolve().parent.parent / "aggregator.db"))
+    # Signs session tokens AND derives the key that encrypts agent keys at rest.
+    # Must be stable across restarts or stored agent keys become unreadable.
+    server_secret: str = os.environ.get("SERVER_SECRET", "dev-only-change-me")
+    privy_app_id: str = os.environ.get("PRIVY_APP_ID", "")
+    cors_origins: tuple = tuple(
+        os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(","))
+
+    # Revenue. Hyperliquid builder fee in tenths of a bp (50 = 5 bp = 0.05%,
+    # Fomo/Infinex level); empty builder address disables it.
+    hl_builder_address: str = os.environ.get("HL_BUILDER_ADDRESS", "").lower()
+    hl_builder_fee_tenths_bp: int = int(os.environ.get("HL_BUILDER_FEE_TENTHS_BP", 50))
+    # Lighter integrator (needs Plus/Premium tier to charge >0).
+    lighter_integrator_account: int = int(os.environ.get("LIGHTER_INTEGRATOR_ACCOUNT", 0))
+    lighter_integrator_fee_bps: float = _f("LIGHTER_INTEGRATOR_FEE_BPS", 0)
+    lighter_api_key_index: int = int(os.environ.get("LIGHTER_API_KEY_INDEX", 4))
+
+    # Routing.
+    funding_horizon_h: float = _f("ROUTER_FUNDING_HOURS", 8)   # funding shown over this horizon
+    wait_cost_per_s: float = _f("ROUTER_WAIT_COST_PER_S", 0.0)  # $ penalty per second of ETA (0 = rank on cost only)
+    margin_buffer: float = _f("ROUTER_MARGIN_BUFFER", 0.03)       # top up 3% over required margin
+    max_slippage: float = _f("MAX_SLIPPAGE", 0.01)
+
+    # Live-mode safety rails.
+    max_trade_usd: float = _f("MAX_TRADE_USD", 100)   # notional cap per order in live mode
+    # Gasless deposits (app/gasless.py): the wallet signs a USDC authorization,
+    # our relayer pays the ETH through the GaslessDeposit contract, and the
+    # user pays the measured gas cost x GAS_FEE_MARGIN in USDC. Needs both set.
+    gasless_forwarder: str = os.environ.get("GASLESS_FORWARDER", "").strip()
+    relayer_key: str = os.environ.get("RELAYER_KEY", "").strip()      # hot key, holds ETH only
+    gas_fee_margin: float = _f("GAS_FEE_MARGIN", 1.25)
+    # Without gasless: flat network fee per deposit, one USDC transfer to
+    # FEE_ADDRESS added to the deposit's transactions (the wallet pays gas).
+    # Live mode charges it only when FEE_ADDRESS is set; paper always simulates it.
+    network_fee_usd: float = _f("NETWORK_FEE_USD", 0.02)
+    fee_address: str = os.environ.get("FEE_ADDRESS", "").strip()
+    hip3_live: bool = _b("HL_HIP3_LIVE", False)       # HIP-3 live orders (needs unified account)
+    # Pacifica is closed beta: keep live trading off until a beta-enabled wallet is tested.
+    pacifica_live: bool = _b("PACIFICA_LIVE", False)
+    solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
+    # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
+    solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")
+
+    # Paper-mode simulation. Rail delays are the measured/documented ones,
+    # multiplied by this factor so a demo does not stall for minutes.
+    paper_time_scale: float = _f("PAPER_TIME_SCALE", 0.25)
+    paper_faucet_usd: float = _f("PAPER_FAUCET_USD", 1000)
+
+    arbitrum_rpc: str = os.environ.get("ARBITRUM_RPC", "https://arb1.arbitrum.io/rpc")
+    relay_api: str = os.environ.get("RELAY_API", "https://api.relay.link")
+    relay_api_key: str = os.environ.get("RELAY_API_KEY", "")
+    hl_api: str = os.environ.get("HL_API", "https://api.hyperliquid.xyz")
+    lighter_api: str = os.environ.get("LIGHTER_API", "https://mainnet.zklighter.elliot.ai")
+
+    @property
+    def live(self) -> bool:
+        return self.mode == "live"
+
+
+settings = Settings()
+
+ARB_USDC = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+ARBITRUM_CHAIN_ID = 42161
+HL_CHAIN_ID = 1337          # Relay's id for HyperCore
+HL_PERPS_USDC = "0x00000000000000000000000000000000"
+LIGHTER_CHAIN_ID = 3586256  # Relay's id for Lighter
+LIGHTER_PERPS_USDC = "0"
