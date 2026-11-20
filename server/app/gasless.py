@@ -20,9 +20,10 @@ margin, so it follows Arbitrum gas instead of a flat guess.
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 
 import httpx
-from eth_abi import encode
+from eth_abi import decode, encode
 from eth_account import Account
 from eth_account.messages import encode_typed_data
 from eth_utils import keccak, to_checksum_address
@@ -48,7 +49,6 @@ AUTH_TYPES = {
         {"name": "validBefore", "type": "uint256"}, {"name": "nonce", "type": "bytes32"}],
 }
 SIGN_WINDOW_S = 900            # authorization expires 15 min after it is requested
-GAS_UNITS_DEFAULT = 300_000    # before the first measured deposit (fork: 133-156k L2 + Arbitrum L1 data)
 MIN_FEE_USD = 0.001
 RELAYER_MIN_ETH = 0.0005       # refuse to start a deposit the relayer can't pay for
 
@@ -136,33 +136,105 @@ async def rpc(method: str, params: list):
     return r["result"]
 
 
-# ---- fee -------------------------------------------------------------------
-_gas_units = float(GAS_UNITS_DEFAULT)    # moving average of measured gasUsed
-_price_cache: tuple[float, int] = (0.0, 0)
+# ---- fee: priced from the latest block --------------------------------------
+# An Arbitrum tx costs (L2 execution gas + L1 data gas) x the block's base fee.
+# - base fee and L1 data gas: polled from the latest block every GAS_POLL_S.
+#   NodeInterface.gasEstimateL1Component prices the L1 part for the exact
+#   calldata at the current L1 price, in L2 gas units.
+# - L2 execution gas: what the forwarder actually used (receipt gasUsed minus
+#   gasUsedForL1), per deposit shape, updated from every deposit.
+# At signing time the fee is re-priced for the deposit's real calldata, and the
+# user pays the lower of that and the quoted fee.
+NODE_INTERFACE = "0x00000000000000000000000000000000000000C8"
+_L1_SELECTOR = keccak(text="gasEstimateL1Component(address,bool,bytes)")[:4]
+GAS_POLL_S = 2
+GAS_STALE_S = 15
+_l2_units = {"call": 167_953.0,      # Aster depositFor, Arbitrum One 2026-11-20
+             "transfer": 145_000.0}  # scaled from the fork run (133k vs 154k for a call)
 
 
-async def _gas_price() -> int:
-    global _price_cache
-    if time.time() - _price_cache[0] < 30:
-        return _price_cache[1]
-    p = int(await rpc("eth_gasPrice", []), 16)
-    _price_cache = (time.time(), p)
-    return p
+@dataclass
+class GasNow:
+    block: int
+    base_fee: int                 # wei per gas, latest block
+    l1_units: dict[str, int]      # L1 data cost of a typical deposit, per shape
+    ts: float
 
 
-async def fee_usd() -> float:
-    """Expected gas cost of one deposit in USD, with margin."""
+_gas: GasNow | None = None
+
+
+def _shape(data: bytes) -> str:
+    return "call" if data else "transfer"
+
+
+def _sample_calldata(shape: str) -> str:
+    # same size as a real deposit (Relay and Aster calls carry 132 bytes)
+    filler = "0x" + "5a" * 20
+    return deposit_calldata(filler, 10**7, 10**4, filler, b"\x5a" * 132 if shape == "call" else b"",
+                            2**32, "0x" + "5a" * 64 + "1b")
+
+
+async def _l1_units(calldata: str) -> tuple[int, int]:
+    """(L1 data gas in L2 units, current L2 base fee) for this calldata."""
+    arg = encode(["address", "bool", "bytes"],
+                 [to_checksum_address(settings.gasless_forwarder), False, bytes.fromhex(calldata[2:])])
+    out = await rpc("eth_call", [{"to": NODE_INTERFACE, "data": "0x" + (_L1_SELECTOR + arg).hex()}, "latest"])
+    l1, base_fee, _ = decode(["uint64", "uint256", "uint256"], bytes.fromhex(out[2:]))
+    return l1, base_fee
+
+
+async def refresh_gas() -> GasNow:
+    global _gas
+    blk = await rpc("eth_getBlockByNumber", ["latest", False])
+    l1 = {shape: (await _l1_units(_sample_calldata(shape)))[0] for shape in _l2_units}
+    _gas = GasNow(int(blk["number"], 16), int(blk["baseFeePerGas"], 16), l1, time.time())
+    return _gas
+
+
+async def run_gas_oracle() -> None:
+    """Background task: keep the gas price current, block by block."""
+    while True:
+        try:
+            await refresh_gas()
+        except Exception as e:
+            log.warning("gas oracle: %s", e)
+        await asyncio.sleep(GAS_POLL_S)
+
+
+async def gas_now() -> GasNow:
+    if _gas is None or time.time() - _gas.ts > GAS_STALE_S:
+        return await refresh_gas()
+    return _gas
+
+
+async def _eth_usd() -> float:
     from .rails import usd_price
     eth = await usd_price("ETH")
     if not eth:
         raise GaslessError("no ETH price for the network fee")
-    cost = _gas_units * await _gas_price() / 1e18 * eth
-    return round(max(MIN_FEE_USD, cost * settings.gas_fee_margin), 4)
+    return eth
 
 
-def _measured(gas_used: int) -> None:
-    global _gas_units
-    _gas_units = 0.7 * _gas_units + 0.3 * gas_used
+def _to_fee(units: float, base_fee: int, eth: float) -> float:
+    return round(max(MIN_FEE_USD, units * base_fee / 1e18 * eth * settings.gas_fee_margin), 4)
+
+
+async def fee_usd(shape: str = "call") -> float:
+    """Quote-time fee: latest block's base fee and L1 cost, measured L2 gas."""
+    g = await gas_now()
+    return _to_fee(_l2_units[shape] + g.l1_units[shape], g.base_fee, await _eth_usd())
+
+
+async def fee_for(calldata: str, shape: str) -> float:
+    """Sign-time fee for this exact deposit, at the latest block."""
+    l1, base_fee = await _l1_units(calldata)
+    return _to_fee(_l2_units[shape] + l1, base_fee, await _eth_usd())
+
+
+def _measured(shape: str, rc: dict) -> None:
+    l2 = int(rc["gasUsed"], 16) - int(rc.get("gasUsedForL1") or "0x0", 16)
+    _l2_units[shape] = 0.7 * _l2_units[shape] + 0.3 * l2
 
 
 # ---- relayer ---------------------------------------------------------------
@@ -214,16 +286,30 @@ def relayer() -> Relayer:
 
 
 # ---- the one entry point the drivers use ------------------------------------
-async def deposit(job, user: str, txs: list[dict], fee: float, label: str, on_hash=None) -> str:
+async def deposit(job, user: str, txs: list[dict], quoted_fee: float, label: str,
+                  on_hash=None) -> tuple[str, float]:
     """Ask the wallet for one signature, submit through the forwarder, return
-    the mined tx hash. Raises GaslessError if nothing moved."""
+    (mined tx hash, fee charged). Raises GaslessError if nothing moved."""
     target, data, amount = intent_from_txs(txs)
-    fee_units = int(round(fee * 1e6))
+    shape = _shape(data)
     r = relayer()
     if await r.eth_balance() < RELAYER_MIN_ETH:
         log.error("gasless relayer %s is low on ETH", r.address)
         raise GaslessError("deposits are paused for a moment (network fee wallet is being topped up)")
     valid_before = int(time.time()) + SIGN_WINDOW_S
+    # re-price at the latest block for this exact deposit; never above the quote
+    probe = deposit_calldata(to_checksum_address(user), amount, int(quoted_fee * 1e6), target, data,
+                             valid_before, "0x" + "5a" * 64 + "1b")
+    try:
+        fee = await fee_for(probe, shape)
+        if quoted_fee > 0:
+            fee = min(fee, quoted_fee)
+    except Exception as e:                    # RPC hiccup: the quoted fee still stands
+        if quoted_fee <= 0:
+            raise GaslessError(f"could not price the network fee ({e})")
+        log.warning("sign-time fee repricing failed (%s); using the quote", e)
+        fee = quoted_fee
+    fee_units = int(round(fee * 1e6))
     td = authorization(user, amount, fee_units, target, data, valid_before)
     res = await job.ask({"kind": "sign", "label": label, "requests": [{
         "id": "auth", "kind": "typed_data", "typed_data": td,
@@ -236,6 +322,8 @@ async def deposit(job, user: str, txs: list[dict], fee: float, label: str, on_ha
                                        valid_before, sig), on_hash=on_hash)
     if int(rc["status"], 16) != 1:
         raise GaslessError(f"deposit reverted: {rc['transactionHash']}")
-    _measured(int(rc["gasUsed"], 16))
-    log.info("gasless deposit %s gas=%s fee=$%s", rc["transactionHash"], int(rc["gasUsed"], 16), fee)
-    return rc["transactionHash"]
+    _measured(shape, rc)
+    cost_eth = int(rc["gasUsed"], 16) * int(rc.get("effectiveGasPrice") or "0x0", 16) / 1e18
+    log.info("gasless deposit %s gas=%s cost=%.8f ETH fee=$%s", rc["transactionHash"],
+             int(rc["gasUsed"], 16), cost_eth, fee)
+    return rc["transactionHash"], fee

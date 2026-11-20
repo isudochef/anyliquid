@@ -38,7 +38,10 @@ reconciler = cash.Reconciler(acc)
 async def lifespan(_app):
     await hub.start()
     reconciler.start(runner.active_ids)
+    gas_oracle = asyncio.create_task(gasless.run_gas_oracle()) if gasless.enabled() else None
     yield
+    if gas_oracle:
+        gas_oracle.cancel()
     await feed.close()
     await hub.close()
 

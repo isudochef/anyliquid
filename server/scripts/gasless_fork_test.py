@@ -119,7 +119,9 @@ async def main():
 
         async def run(name, txs, fee, amount, dest):
             u0, f0, d0 = usdc_of(user), usdc_of(FEE_TO), usdc_of(dest)
-            h = await gasless.deposit(job, user, txs, fee, name)
+            h, charged = await gasless.deposit(job, user, txs, fee, name)
+            check(f"{name}: charged no more than quoted", charged <= fee)
+            fee = charged
             rc = rpc("eth_getTransactionReceipt", [h])
             fu = int(round(fee * 1e6))
             check(f"{name}: user paid amount+fee, no ETH", u0 - usdc_of(user) == amount + fu)

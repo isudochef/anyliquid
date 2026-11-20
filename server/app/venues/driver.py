@@ -115,11 +115,11 @@ class VenueDriver:
         itself (plus the flat fee transfer) and pays its own gas."""
         if gasless.enabled():
             try:
-                h = await gasless.deposit(job, user["address"], txs, float(q.get("network_fee") or 0),
-                                          label, on_hash=lambda h: ctx.note(gasless_tx=h))
+                h, fee = await gasless.deposit(job, user["address"], txs, float(q.get("network_fee") or 0),
+                                               label, on_hash=lambda h: ctx.note(gasless_tx=h))
             except gasless.GaslessError as e:
                 raise DepositFailed(str(e))
-            ctx.sent(tx_hashes=[h], gasless=True)
+            ctx.sent(tx_hashes=[h], gasless=True, network_fee=fee)
             return
         res = await job.ask({"kind": "transactions", "label": label,
                              "transactions": rails.with_network_fee(q, txs)})
