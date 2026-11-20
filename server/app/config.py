@@ -62,10 +62,9 @@ class Settings:
     max_trade_usd: float = _f("MAX_TRADE_USD", 100)   # notional cap per order in live mode
     # Gasless deposits (app/gasless.py): the wallet signs a USDC authorization,
     # our relayer pays the ETH through the GaslessDeposit contract, and the
-    # user pays the measured gas cost x GAS_FEE_MARGIN in USDC. Needs both set.
+    # user pays the exact gas cost in USDC (trued up deposit to deposit). Needs both set.
     gasless_forwarder: str = os.environ.get("GASLESS_FORWARDER", "").strip()
     relayer_key: str = os.environ.get("RELAYER_KEY", "").strip()      # hot key, holds ETH only
-    gas_fee_margin: float = _f("GAS_FEE_MARGIN", 1.25)
     # Without gasless: flat network fee per deposit, one USDC transfer to
     # FEE_ADDRESS added to the deposit's transactions (the wallet pays gas).
     # Live mode charges it only when FEE_ADDRESS is set; paper always simulates it.

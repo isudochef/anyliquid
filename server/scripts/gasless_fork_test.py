@@ -20,6 +20,10 @@ import sys
 import time
 from pathlib import Path
 
+import tempfile
+
+os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "fork_test.db")   # never the live DB
+
 import httpx
 from eth_abi import encode
 from eth_account import Account

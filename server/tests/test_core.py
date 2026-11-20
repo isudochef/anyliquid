@@ -304,3 +304,19 @@ def test_gasless_intent_and_authorization(monkeypatch):
     assert gasless.recover(other, sig) != acct.address
     cd = gasless.deposit_calldata(acct.address, amount, 10_000, target, data, 2_000_000_000, sig)
     assert cd.startswith("0x" + gasless.DEPOSIT_SELECTOR.hex())
+
+
+def test_gas_true_up(monkeypatch, tmp_path):
+    """Whatever one deposit over- or under-charged comes off / goes onto the next."""
+    from app import db as dbmod, gasless
+    monkeypatch.setattr(dbmod, "db", dbmod.DB(str(tmp_path / "t.db")))
+    u = "0xAbC0000000000000000000000000000000000001"
+    assert gasless.carried(u) == 0
+    gasless.record(u, "0x01", charged=0.0132, cost_eth=3.3820902e-06, eth_usd=1759.15)  # overcharged
+    assert gasless.carried(u) == pytest.approx(3.3820902e-06 * 1759.15 - 0.0132)       # ≈ -0.00725
+    gasless.record(u, "0x01", charged=1.0, cost_eth=1.0, eth_usd=1.0)                  # same tx: ignored
+    gasless.record(u, "0x02", charged=0.0, cost_eth=4.1e-06, eth_usd=1759.15)          # credit used up
+    total_cost = (3.3820902e-06 + 4.1e-06) * 1759.15
+    assert 0.0132 + 0.0 + gasless.carried(u) == pytest.approx(total_cost)              # pays exactly the gas
+    assert gasless.carried(u.lower()) == gasless.carried(u)
+    assert gasless._to_fee(168_000, 20_000_000, 1759.15) == round(168_000 * 2e7 / 1e18 * 1759.15, 6)

@@ -13,8 +13,10 @@ The authorization's nonce is a hash of the deposit itself, so the relayer
 cannot change where the money goes: a different target or calldata gives a
 different nonce and USDC rejects the signature.
 
-The fee is the measured gas cost (gas used x gas price x ETH price) with a
-margin, so it follows Arbitrum gas instead of a flat guess.
+The fee is the gas cost at the latest block, with no markup, and it is trued
+up: after each deposit the exact cost from the receipt is recorded, and any
+difference from what was charged is added to or taken off the user's next
+fee (table gas_fees). Over all their deposits a user pays exactly their gas.
 """
 
 import asyncio
@@ -49,7 +51,6 @@ AUTH_TYPES = {
         {"name": "validBefore", "type": "uint256"}, {"name": "nonce", "type": "bytes32"}],
 }
 SIGN_WINDOW_S = 900            # authorization expires 15 min after it is requested
-MIN_FEE_USD = 0.001
 RELAYER_MIN_ETH = 0.0005       # refuse to start a deposit the relayer can't pay for
 
 
@@ -143,8 +144,8 @@ async def rpc(method: str, params: list):
 #   calldata at the current L1 price, in L2 gas units.
 # - L2 execution gas: what the forwarder actually used (receipt gasUsed minus
 #   gasUsedForL1), per deposit shape, updated from every deposit.
-# At signing time the fee is re-priced for the deposit's real calldata, and the
-# user pays the lower of that and the quoted fee.
+# At signing time the fee is re-priced for the deposit's real calldata at the
+# newest block, plus whatever is carried from earlier deposits.
 NODE_INTERFACE = "0x00000000000000000000000000000000000000C8"
 _L1_SELECTOR = keccak(text="gasEstimateL1Component(address,bool,bytes)")[:4]
 GAS_POLL_S = 2
@@ -217,7 +218,23 @@ async def _eth_usd() -> float:
 
 
 def _to_fee(units: float, base_fee: int, eth: float) -> float:
-    return round(max(MIN_FEE_USD, units * base_fee / 1e18 * eth * settings.gas_fee_margin), 4)
+    """Gas cost in USD, rounded to USDC's 6 decimals. No markup."""
+    return round(units * base_fee / 1e18 * eth, 6)
+
+
+def carried(user: str) -> float:
+    """What this user still owes (+) or is owed (-) from earlier deposits."""
+    from .db import db
+    row = db.one("SELECT COALESCE(SUM(cost - charged), 0) AS b FROM gas_fees WHERE address = ?",
+                 (user.lower(),))
+    return float(row["b"]) if row else 0.0
+
+
+def record(user: str, tx_hash: str, charged: float, cost_eth: float, eth_usd: float) -> None:
+    from .db import db
+    db.x("INSERT OR IGNORE INTO gas_fees(address, tx_hash, charged, cost_eth, eth_usd, cost, created_at) "
+         "VALUES (?,?,?,?,?,?,?)", (user.lower(), tx_hash, charged, cost_eth, eth_usd,
+                                    cost_eth * eth_usd, time.time()))
 
 
 async def fee_usd(shape: str = "call") -> float:
@@ -297,23 +314,30 @@ async def deposit(job, user: str, txs: list[dict], quoted_fee: float, label: str
         log.error("gasless relayer %s is low on ETH", r.address)
         raise GaslessError("deposits are paused for a moment (network fee wallet is being topped up)")
     valid_before = int(time.time()) + SIGN_WINDOW_S
-    # re-price at the latest block for this exact deposit; never above the quote
+    # this deposit's gas at the newest block + what earlier deposits left over.
+    # Capped at the quoted fee (the amount reserved from cash); anything above
+    # it simply stays carried to the next deposit.
     probe = deposit_calldata(to_checksum_address(user), amount, int(quoted_fee * 1e6), target, data,
                              valid_before, "0x" + "5a" * 64 + "1b")
+    owed = carried(user)
     try:
-        fee = await fee_for(probe, shape)
-        if quoted_fee > 0:
-            fee = min(fee, quoted_fee)
-    except Exception as e:                    # RPC hiccup: the quoted fee still stands
+        est = await fee_for(probe, shape)
+    except Exception as e:                    # RPC hiccup: price from the quote instead
         if quoted_fee <= 0:
             raise GaslessError(f"could not price the network fee ({e})")
         log.warning("sign-time fee repricing failed (%s); using the quote", e)
-        fee = quoted_fee
+        est = quoted_fee
+    fee = max(0.0, est + owed)
+    if quoted_fee > 0:
+        fee = min(fee, quoted_fee)
     fee_units = int(round(fee * 1e6))
+    fee = fee_units / 1e6
+    note = "" if abs(owed) < 5e-7 else (f" (incl. ${owed:,.6f} from earlier deposits)" if owed > 0
+                                        else f" (after ${-owed:,.6f} credit from earlier deposits)")
     td = authorization(user, amount, fee_units, target, data, valid_before)
     res = await job.ask({"kind": "sign", "label": label, "requests": [{
         "id": "auth", "kind": "typed_data", "typed_data": td,
-        "label": f"{label} · network fee ${fee:,.4f}"}]})
+        "label": f"{label} · network fee ${fee:,.6f}{note}"}]})
     sig = res["auth"]
     if recover(td, sig).lower() != user.lower():
         raise GaslessError("signature is not from your wallet")
@@ -324,6 +348,11 @@ async def deposit(job, user: str, txs: list[dict], quoted_fee: float, label: str
         raise GaslessError(f"deposit reverted: {rc['transactionHash']}")
     _measured(shape, rc)
     cost_eth = int(rc["gasUsed"], 16) * int(rc.get("effectiveGasPrice") or "0x0", 16) / 1e18
-    log.info("gasless deposit %s gas=%s cost=%.8f ETH fee=$%s", rc["transactionHash"],
-             int(rc["gasUsed"], 16), cost_eth, fee)
+    try:
+        eth_usd = await _eth_usd()
+    except GaslessError:
+        eth_usd = est / max(cost_eth, 1e-18) if cost_eth else 0.0   # no price: treat as exact
+    record(user, rc["transactionHash"], fee, cost_eth, eth_usd)
+    log.info("gasless deposit %s gas=%s cost=$%.6f charged=$%.6f", rc["transactionHash"],
+             int(rc["gasUsed"], 16), cost_eth * eth_usd, fee)
     return rc["transactionHash"], fee

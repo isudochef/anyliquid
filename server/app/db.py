@@ -15,6 +15,19 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT,
     created_at REAL NOT NULL
 );
+-- gasless deposits: what each one really cost vs what the user was charged.
+-- SUM(cost - charged) per address is carried into that user's next fee, so
+-- over all deposits a user pays exactly the gas they used.
+CREATE TABLE IF NOT EXISTS gas_fees (
+    id INTEGER PRIMARY KEY,
+    address TEXT NOT NULL,                 -- lowercase
+    tx_hash TEXT UNIQUE NOT NULL,
+    charged REAL NOT NULL,                 -- USDC taken by the forwarder
+    cost_eth REAL NOT NULL,                -- gasUsed x effectiveGasPrice (incl. L1 data)
+    eth_usd REAL NOT NULL,                 -- ETH price when it was mined
+    cost REAL NOT NULL,                    -- cost_eth x eth_usd
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS login_nonces (
     address TEXT PRIMARY KEY, nonce TEXT NOT NULL, created_at REAL NOT NULL
 );
