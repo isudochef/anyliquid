@@ -94,6 +94,9 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
         return r
     mid = (bids[0][0] + asks[0][0]) / 2
     qty = notional / mid
+    if vm.min_qty and qty < vm.min_qty * 0.999:
+        r.reason = f"minimum order {vm.min_qty:g} {asset} (≈${vm.min_qty * mid:,.0f})"
+        return r
     avg, filled = walk_book(asks if side == "buy" else bids, qty)
     if not avg or filled < qty * 0.999:
         r.reason = "book too thin for this size"

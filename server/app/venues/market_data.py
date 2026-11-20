@@ -35,6 +35,7 @@ class VenueMarket:
     funding_h: float | None = None   # hourly funding rate (fraction), + = longs pay
     max_leverage: float = 10
     min_notional: float = 0
+    min_qty: float = 0     # smallest order in coins (limit or lot step, whichever is larger)
     volume_24h: float = 0
     change_24h: float | None = None  # percent
     hip3: bool = False
@@ -128,6 +129,8 @@ class MarketHub:
                     native=str(info.get("name") or m["id"]),
                     max_leverage=_lev(m, v),
                     min_notional=float(((m.get("limits") or {}).get("cost") or {}).get("min") or 0),
+                    min_qty=max(float(((m.get("limits") or {}).get("amount") or {}).get("min") or 0),
+                                float((m.get("precision") or {}).get("amount") or 0)),
                     volume_24h=vol, hip3=hip3)
                 a = assets.setdefault(base, Asset(base))
                 if hip3:
