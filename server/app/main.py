@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, cash, gasless, logos, rails, router
+from . import auth, candles, cash, gasless, logos, rails, router
 from .accounts import Accounts
 from .config import settings
 from .db import db
@@ -176,6 +176,20 @@ async def live(asset: str, request: Request, venue: str | None = None):
             feed.unsubscribe(sub)
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/candles/{asset}")
+async def price_history(asset: str, interval: str = "15m", range: str = "1D"):
+    """OHLC candles for the chart: [[unix_s, open, high, low, close, volume], ...]."""
+    await hub.ready.wait()
+    try:
+        return await candles.get(hub, asset, interval, range)
+    except KeyError:
+        raise HTTPException(404, f"unknown asset {asset}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
 
 
 @app.get("/api/markets")

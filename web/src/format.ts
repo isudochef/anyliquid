@@ -5,12 +5,14 @@ export const usd = (n: number | null | undefined, dp = 2) =>
 
 export const signedUsd = (n: number, dp = 2) => (n > 0 ? "+" : "") + usd(n, dp);
 
+/** Price with precision that scales with size: 60,743 · 1,705.3 · 62.775 · 0.50142 */
 export function price(n: number | null | undefined) {
   if (n == null || !isFinite(n)) return "—";
   const a = Math.abs(n);
-  const dp = a >= 1000 ? 1 : a >= 1 ? 3 : a >= 0.01 ? 5 : 7;
-  return n.toLocaleString("en-US", { minimumFractionDigits: Math.min(dp, 2), maximumFractionDigits: dp });
+  const dp = a >= 10000 ? 0 : a >= 1000 ? 1 : a >= 100 ? 2 : a >= 1 ? 3 : a >= 0.01 ? 5 : 7;
+  return n.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
+export const px = (n: number | null | undefined) => n == null || !isFinite(n) ? "—" : (n < 0 ? "-$" : "$") + price(Math.abs(n));
 
 export const pct = (n: number | null | undefined, dp = 2) =>
   n == null || !isFinite(n) ? "—" : `${n > 0 ? "+" : ""}${n.toFixed(dp)}%`;

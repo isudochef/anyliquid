@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type AssetRow, type Config, type Job, type Portfolio } from "./api";
 import { b64, type Wallet } from "./wallet";
-import { usd, signedUsd } from "./format";
-import { MarketList } from "./components/MarketList";
-import { TradePanel } from "./components/TradePanel";
+import { Home, Search, type Tradable } from "./components/Home";
+import { AssetScreen } from "./components/AssetScreen";
+import { TradeSheet } from "./components/TradeSheet";
+import { Portfolio as PortfolioScreen } from "./components/Portfolio";
+import { Account } from "./components/Account";
 import { JobSheet } from "./components/JobSheet";
-import { Positions } from "./components/Positions";
-import { UnderTheHood } from "./components/UnderTheHood";
+import { Ic, Logo } from "./components/Icons";
 
 // Drives a job to completion: polls it and performs wallet actions it asks for.
 function useJobDriver(wallet: Wallet, onSettled: () => void) {
@@ -58,16 +59,41 @@ function useJobDriver(wallet: Wallet, onSettled: () => void) {
   return { job, setJob };
 }
 
+// #/  #/search  #/portfolio  #/account  #/asset/BTC
+function useRoute() {
+  const read = () => location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const on = () => { setRoute(read()); window.scrollTo(0, 0); };
+    addEventListener("hashchange", on); return () => removeEventListener("hashchange", on);
+  }, []);
+  const go = (path: string) => { location.hash = "/" + path; };
+  return { route, go };
+}
+
+function useWatchlist() {
+  const [w, setW] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem("watchlist") || '["BTC","ETH"]')); } catch { return new Set(["BTC", "ETH"]); }
+  });
+  const toggle = (a: string) => setW(prev => {
+    const n = new Set(prev); n.has(a) ? n.delete(a) : n.add(a);
+    try { localStorage.setItem("watchlist", JSON.stringify([...n])); } catch { /* private mode */ }
+    return n;
+  });
+  return { watch: w, toggle };
+}
+
 export default function App({ cfg, wallet, email, onLogout, onExport }:
   { cfg: Config; wallet: Wallet; email: string | null; onLogout: () => void; onExport?: () => void }) {
   const [markets, setMarkets] = useState<AssetRow[]>([]);
-  const [selected, setSelected] = useState<string>("BTC");
   const [pf, setPf] = useState<Portfolio | null>(null);
-  const [tab, setTab] = useState<"positions" | "accounts">("positions");
   const [hoodTick, setHoodTick] = useState(0);
+  const { route, go } = useRoute();
+  const { watch, toggle } = useWatchlist();
 
   const loadPf = useCallback(() => api<Portfolio>("/portfolio").then(setPf).catch(() => {}), []);
   const { job, setJob } = useJobDriver(wallet, () => { loadPf(); setHoodTick(t => t + 1); });
+  const busy = !!job && ["running", "action_required"].includes(job.status);
 
   useEffect(() => {
     const load = () => api<{ assets: AssetRow[] }>("/markets").then(d => setMarkets(d.assets)).catch(() => {});
@@ -78,60 +104,56 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
     if (!job && pf?.pending_jobs?.length) setJob(pf.pending_jobs[0]);
   }, [pf?.pending_jobs?.length]);
 
-  const asset = markets.find(m => m.asset === selected) ?? null;
+  // Only exchanges we can actually trade on: all in paper mode, live-enabled ones in live mode.
+  const enabled = useMemo(() => new Set(cfg.venues.filter(v => cfg.mode === "paper" || v.live).map(v => v.id)), [cfg]);
+  const tradable: Tradable[] = useMemo(() => markets.map(m => {
+    const vs = m.venues.filter(v => enabled.has(v.venue));
+    return { ...m, tradable: vs.map(v => v.venue), lev: Math.max(0, ...vs.map(v => v.max_leverage)) };
+  }).filter(m => m.tradable.length), [markets, enabled]);
+
+  const available = (pf?.spendable ?? 0) + (pf ? Object.values(pf.venues).reduce((s, v) => s + (v.exists ? Math.max(0, v.free) : 0), 0) : 0);
   const start = (j: Job) => setJob(j);
-  const venueFree = pf ? Object.values(pf.venues).reduce((t, v) => t + (v.exists ? v.free : 0), 0) : 0;
+  const closePos = async (p: { venue: string; asset: string }) => start(await api<Job>("/close", { venue: p.venue, asset: p.asset }));
   const faucet = async () => { await api("/paper/faucet", {}); loadPf(); setHoodTick(t => t + 1); };
-  const withdraw = async () => start(await api<Job>("/withdraw", {}));
-  const sweepable = pf ? Object.values(pf.venues).reduce((s, v) => s + Math.max(0, v.free - 1.5), 0) : 0;
+
+  const [page, arg] = route;
+  const asset = page === "asset" ? tradable.find(m => m.asset === arg) : null;
+  const tab = page === "search" ? "search" : page === "portfolio" ? "portfolio" : page === "account" ? "account" : "home";
+
+  let body: React.ReactNode;
+  if (page === "asset") {
+    body = asset ? (
+      <AssetScreen key={asset.asset} m={asset} cfg={cfg} busy={busy}
+        positions={pf?.positions.filter(p => p.asset === asset.asset) ?? []}
+        watched={watch.has(asset.asset)} onWatch={() => toggle(asset.asset)}
+        onBack={() => history.length > 1 ? history.back() : go("")}
+        onClose={closePos}
+        renderTrade={(side, oi, live, close) => (
+          <TradeSheet m={asset} side={side} cfg={cfg} available={available} oi={oi} live={live}
+            onJob={start} onClose={close} onDeposit={() => { close(); go("account"); }} />)} />
+    ) : <div className="screen"><div className="empty">{markets.length ? `${arg} isn't tradable here.` : "Loading…"}</div></div>;
+  } else if (page === "search") body = <Search markets={tradable} onOpen={a => go(`asset/${a}`)} />;
+  else if (page === "portfolio") body = <PortfolioScreen pf={pf} cfg={cfg} tick={hoodTick} busy={busy}
+    onOpen={a => go(`asset/${a}`)} onClosePos={closePos}
+    onSweep={async () => start(await api<Job>("/withdraw", {}))}
+    onWithdraw={async v => start(await api<Job>("/withdraw", { venue: v }))} />;
+  else if (page === "account") body = <Account cfg={cfg} address={wallet.address} email={email} pf={pf}
+    onFaucet={faucet} onExport={onExport} onLogout={onLogout} />;
+  else body = <Home markets={tradable} equity={pf?.equity ?? null} watch={watch} exchanges={enabled.size}
+    onOpen={a => go(`asset/${a}`)} onDeposit={() => go("account")} />;
 
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="brand"><span className="logo">◆</span> Perps
-          <span className={`mode ${cfg.mode}`}>{cfg.mode === "paper" ? "Paper" : "Live"}</span></div>
-        <div className="balances">
-          <div className="stat"><label>Total equity</label><b>{usd(pf?.equity)}</b>
-            {pf && pf.upnl !== 0 && <span className={pf.upnl >= 0 ? "pos" : "neg"}>{signedUsd(pf.upnl)}</span>}</div>
-          <div className="stat"><label>Cash</label><b>{usd(pf?.cash)}</b></div>
-          <div className="stat" title="Collateral in your venue accounts: margin for open positions plus free balance kept there for the next trade">
-            <label>On venues</label><b>{usd(pf?.venue_equity)}</b>
-            {pf && venueFree > 0.005 && <span className="muted">{usd(venueFree)} free</span>}</div>
-          {pf && pf.in_transit > 0.005 && <div className="stat transit" title={pf.transfers.map(t =>
-            `${t.src} → ${t.dst}: ${usd(t.meta.receive ?? t.amount)} (${t.rail}, ${t.status})`).join("\n")}>
-            <label>In transit</label><b>{usd(pf.in_transit)}</b>
-            <span className="muted">{pf.transfers.filter(t => t.meta.sent).length} transfer{pf.transfers.filter(t => t.meta.sent).length === 1 ? "" : "s"}</span></div>}
-        </div>
-        <div className="actions">
-          {cfg.mode === "paper"
-            ? <button className="btn" onClick={faucet}>+ Add test cash</button>
-            : <button className="btn" onClick={() => navigator.clipboard?.writeText(wallet.address)}
-                title="Send USDC on Arbitrum to this address">Deposit: {wallet.address.slice(0, 6)}…{wallet.address.slice(-4)}</button>}
-          <button className="btn" disabled={sweepable <= 0} onClick={withdraw}
-            title="Move free collateral from every venue back to cash">Sweep to cash</button>
-          {onExport && <button className="btn ghost" onClick={onExport}
-            title="Show this wallet's private key (in Privy's secure window) to import it into MetaMask or Rabby">Export key</button>}
-          <button className="btn ghost" onClick={onLogout} title={wallet.address}>{email ?? "Sign out"}</button>
-        </div>
-      </header>
-
-      <main className="grid">
-        <MarketList markets={markets} selected={selected} onSelect={setSelected} />
-        <section className="center">
-          <TradePanel asset={asset} cash={pf?.cash ?? 0} onJob={start} busy={!!job && ["running", "action_required"].includes(job.status)} cfg={cfg} />
-          <div className="panel">
-            <div className="tabs">
-              <button className={tab === "positions" ? "on" : ""} onClick={() => setTab("positions")}>
-                Positions {pf?.positions.length ? <span className="count">{pf.positions.length}</span> : null}</button>
-              <button className={tab === "accounts" ? "on" : ""} onClick={() => setTab("accounts")}>Under the hood</button>
-            </div>
-            {tab === "positions"
-              ? <Positions positions={pf?.positions ?? []} onClose={async (p) =>
-                  start(await api<Job>("/close", { venue: p.venue, asset: p.asset }))} onSelect={setSelected} />
-              : <UnderTheHood pf={pf} cfg={cfg} tick={hoodTick} onWithdraw={async (v) => start(await api<Job>("/withdraw", { venue: v }))} />}
-          </div>
-        </section>
-      </main>
+      {body}
+      {page !== "asset" && (
+        <nav className="dock">
+          <button className={tab === "home" ? "on" : ""} onClick={() => go("")} aria-label="Home"><Ic.home size={28} /></button>
+          <button className={tab === "search" ? "on" : ""} onClick={() => go("search")} aria-label="Search"><Ic.search size={28} /></button>
+          <button className="dock-logo" onClick={() => go("")} aria-label="Markets"><Logo size={30} /></button>
+          <button className={tab === "portfolio" ? "on" : ""} onClick={() => go("portfolio")} aria-label="Portfolio">
+            <Ic.wallet size={28} />{!!pf?.positions.length && <span className="dot" />}</button>
+          <button className={tab === "account" ? "on" : ""} onClick={() => go("account")} aria-label="Account"><Ic.user size={28} /></button>
+        </nav>)}
       {job && <JobSheet job={job} onDismiss={() => setJob(null)} />}
     </div>
   );

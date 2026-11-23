@@ -10,6 +10,7 @@ import { arbitrum } from "viem/chains";
 import { api, setToken, type Config } from "./api";
 import { b64, devWallet, privyWallet, type SolanaSigner, type Wallet } from "./wallet";
 import App from "./App";
+import { Logo } from "./components/Icons";
 import "./styles.css";
 
 async function serverLogin(w: Wallet, email: string | null, privyToken: string | null) {
@@ -24,7 +25,7 @@ function Shell({ cfg, children }: { cfg: Config; children: React.ReactNode }) {
   return (
     <div className="login">
       <div className="login-card">
-        <div className="brand"><span className="logo">◆</span> Perps</div>
+        <div className="brand"><Logo size={36} /> Perps</div>
         <h1>One balance.<br />Every perp DEX.</h1>
         <p className="muted">Sign in with email. We set up your accounts on {cfg.venues.map(v => v.name).join(", ")} behind the scenes.</p>
         {children}
