@@ -84,7 +84,7 @@ VENUES: dict[str, Venue] = {
         "aster", "Aster", "Aster Chain", "USDT", 4.0, 0.0, 8.0,
         {"first": _aster_bridge, "repeat": _aster_bridge},
         # exit: Aster's own withdraw to Arbitrum, $0.51 (estimate-withdraw-fee, 2026-11-18)
-        withdraw_fee=0.51, withdraw_eta_s=300, collateral_haircut=0.0001, live=True,
+        withdraw_fee=0.51, withdraw_eta_s=300, collateral_haircut=0.0001, live=settings.aster_live,
         notes=("No solver reaches Aster: deposits wait for 3/4 validators (1-5 min)",
                "USDC counted at 99.99% in multi-asset mode")),
 }

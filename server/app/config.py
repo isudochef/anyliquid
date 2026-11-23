@@ -74,6 +74,8 @@ class Settings:
     hip3_live: bool = _b("HL_HIP3_LIVE", True)
     # Pacifica is closed beta: keep live trading off until a beta-enabled wallet is tested.
     pacifica_live: bool = _b("PACIFICA_LIVE", False)
+    # Aster refuses orders from US server IPs ("Service not available in your region").
+    aster_live: bool = _b("ASTER_LIVE", True)
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
     # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
     solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")

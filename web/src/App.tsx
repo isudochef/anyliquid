@@ -19,7 +19,15 @@ function useJobDriver(wallet: Wallet, onSettled: () => void) {
     const tick = async () => {
       if (stop) return;
       let j: Job;
-      try { j = await api<Job>(`/jobs/${job.id}`); } catch { setTimeout(tick, 1000); return; }
+      try { j = await api<Job>(`/jobs/${job.id}`); } catch (e: any) {
+        if (String(e?.message).includes("not found")) {   // server lost it (restart): stop polling
+          setJob(prev => prev && { ...prev, status: "failed", action: null,
+            error: "Lost track of this job (the server restarted). Your money is safe; check your portfolio.",
+            steps: prev.steps.map(s => s.status === "done" ? s : { ...s, status: "failed" }) });
+          onSettled(); return;
+        }
+        setTimeout(tick, 1000); return;
+      }
       if (stop) return;
       setJob(j);
       if (j.status === "action_required" && j.action) {

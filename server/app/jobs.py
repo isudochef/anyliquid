@@ -119,6 +119,28 @@ class JobRunner:
             raise KeyError(job_id)
         return j
 
+    def lookup(self, job_id: str, user: dict) -> dict:
+        """A live job, or the saved copy of one from before a restart. A saved
+        job still marked running was cut off by the restart: report it failed."""
+        try:
+            return self.get(job_id, user).to_dict()
+        except KeyError:
+            pass
+        row = db.one("SELECT data FROM jobs WHERE id=? AND user_id=?", (job_id, user["id"]))
+        if not row:
+            raise KeyError(job_id)
+        d = json.loads(row["data"])
+        if d.get("status") in ("running", "action_required"):
+            d["status"], d["action"] = "failed", None
+            d["error"] = ("Interrupted by a server restart. Any money already moved is safe "
+                          "and shows in your portfolio.")
+            for st in d.get("steps") or []:
+                if st.get("status") in ("running", "pending"):
+                    st["status"] = "failed"
+            db.x("UPDATE jobs SET status='failed', data=?, updated_at=? WHERE id=?",
+                 (json.dumps(d, default=str), time.time(), job_id))
+        return d
+
     def submit(self, user: dict, kind: str, params: dict) -> Job:
         j = Job(user, kind, params)
         self.jobs[j.id] = j

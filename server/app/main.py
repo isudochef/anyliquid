@@ -254,7 +254,7 @@ async def withdraw(req: WithdrawReq, user=Depends(auth.current_user)):
 @app.get("/api/jobs/{job_id}")
 def job(job_id: str, user=Depends(auth.current_user)):
     try:
-        return runner.get(job_id, user).to_dict()
+        return runner.lookup(job_id, user)
     except KeyError:
         raise HTTPException(404, "job not found")
 
