@@ -70,7 +70,8 @@ class Settings:
     # Live mode charges it only when FEE_ADDRESS is set; paper always simulates it.
     network_fee_usd: float = _f("NETWORK_FEE_USD", 0.02)
     fee_address: str = os.environ.get("FEE_ADDRESS", "").strip()
-    hip3_live: bool = _b("HL_HIP3_LIVE", False)       # HIP-3 live orders (needs unified account)
+    # HIP-3 live orders (xyz:NVDA, ...): the account is switched to unified mode on first use.
+    hip3_live: bool = _b("HL_HIP3_LIVE", True)
     # Pacifica is closed beta: keep live trading off until a beta-enabled wallet is tested.
     pacifica_live: bool = _b("PACIFICA_LIVE", False)
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")

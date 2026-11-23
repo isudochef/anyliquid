@@ -83,6 +83,9 @@ class MarketHub:
         self.ready = asyncio.Event()
         self._books: dict[tuple, tuple] = {}
         self._task = None
+        # Hyperliquid HIP-3 dex -> collateral token index (0 = USDC). We fund
+        # Hyperliquid with USDC only, so other-collateral dexes are not listed.
+        self.hl_dex_collateral: dict[str, int] = {}
 
     async def start(self) -> None:
         for v in self.venues:
@@ -93,6 +96,8 @@ class MarketHub:
         for v, r in zip(list(self.ex), results):
             if isinstance(r, Exception):
                 log.error("load_markets %s failed: %s", v, r)
+        if "hyperliquid" in self.ex:
+            await self._load_hl_dexes()
         self._build_catalog()
         await self.refresh()
         self.ready.set()
@@ -102,6 +107,21 @@ class MarketHub:
         if self._task:
             self._task.cancel()
         await asyncio.gather(*[e.close() for e in self.ex.values()], return_exceptions=True)
+
+    async def _load_hl_dexes(self) -> None:
+        ex = self.ex["hyperliquid"]
+        try:
+            dexes = [d["name"] for d in await ex.publicPostInfo({"type": "perpDexs"}) if d]
+            metas = await asyncio.gather(*[ex.publicPostInfo({"type": "meta", "dex": d}) for d in dexes],
+                                         return_exceptions=True)
+            self.hl_dex_collateral = {d: int(m.get("collateralToken") or 0)
+                                      for d, m in zip(dexes, metas) if isinstance(m, dict)}
+            log.info("hyperliquid dexes: %s", self.hl_dex_collateral)
+        except Exception as e:
+            log.warning("hyperliquid dex list failed: %s", e)
+
+    def hl_usdc_dexes(self) -> list[str]:
+        return [d for d, c in self.hl_dex_collateral.items() if c == 0]
 
     # ---- catalog --------------------------------------------------------
     def _swaps(self, v: str) -> list[dict]:
@@ -121,6 +141,8 @@ class MarketHub:
                 base, hip3 = m["base"], bool(info.get("dex"))
                 if hip3:                      # 'XYZ-TSLA' -> 'TSLA'
                     base = base.split("-", 1)[1]
+                    if self.hl_dex_collateral.get(str(info.get("dex")), 0) != 0:
+                        continue              # USDH / USDe / USDT collateral: we can't fund it
                 if base.startswith("K") and "1000" + base[1:] in all_bases:
                     base = "1000" + base[1:]  # Hyperliquid/Pacifica kPEPE == 1000PEPE
                 vol = float(info.get("dayNtlVlm") or 0)
@@ -128,7 +150,8 @@ class MarketHub:
                     venue=v, symbol=m["symbol"],
                     native=str(info.get("name") or m["id"]),
                     max_leverage=_lev(m, v),
-                    min_notional=float(((m.get("limits") or {}).get("cost") or {}).get("min") or 0),
+                    min_notional=max(float(((m.get("limits") or {}).get("cost") or {}).get("min") or 0),
+                                     10.0 if v == "hyperliquid" else 0.0),   # HL: $10 minimum order value
                     min_qty=max(float(((m.get("limits") or {}).get("amount") or {}).get("min") or 0),
                                 float((m.get("precision") or {}).get("amount") or 0)),
                     volume_24h=vol, hip3=hip3)

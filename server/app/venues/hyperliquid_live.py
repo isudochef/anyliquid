@@ -21,6 +21,7 @@ from eth_account.messages import encode_typed_data
 from ..config import settings
 from .base import AccountState, Fill, Position
 
+UNIFIED = ("unifiedAccount", "portfolioMargin")   # one USDC balance backs every USDC dex
 SIG_CHAIN_ID = "0xa4b1"          # Arbitrum: the chain the embedded wallet lives on
 AGENT_NAME = "perps-aggregator"  # named agent: does not displace the HL web app's agent
 
@@ -152,7 +153,16 @@ async def account_state(address: str, hub) -> AccountState:
         _info({"type": "userAbstraction", "user": address}))
     ms = perp.get("marginSummary") or {}
     positions = []
-    for ap in perp.get("assetPositions") or []:
+    aps = list(perp.get("assetPositions") or [])
+    if mode in UNIFIED:
+        # HIP-3 positions live in each dex's own clearinghouse; the money is in spot.
+        dexes = hub.hl_usdc_dexes()
+        res = await asyncio.gather(*[_info({"type": "clearinghouseState", "user": address, "dex": d})
+                                     for d in dexes], return_exceptions=True)
+        for r in res:
+            if isinstance(r, dict):
+                aps += r.get("assetPositions") or []
+    for ap in aps:
         p = ap.get("position") or {}
         coin, size = p.get("coin"), float(p.get("szi") or 0)
         if not size:
@@ -164,7 +174,7 @@ async def account_state(address: str, hub) -> AccountState:
                                   float(lev) if lev else None,
                                   float(p["liquidationPx"]) if p.get("liquidationPx") else None))
     usdc = next((b for b in spot.get("balances", []) if b.get("coin") == "USDC"), None)
-    if mode == "unifiedAccount" and usdc:
+    if mode in UNIFIED and usdc:
         total, hold = float(usdc.get("total") or 0), float(usdc.get("hold") or 0)
         equity = total + sum(p.upnl for p in positions)
         free = max(0.0, total - hold)
@@ -204,6 +214,24 @@ class HyperliquidTrader:
         self.ex.set_markets(src.markets, src.currencies)   # skip a 13 s load_markets per user
         self.hub = hub
         self.user = user_address
+        self._unified = False
+
+    async def ensure_unified(self) -> None:
+        """HIP-3 dexes (xyz:NVDA, ...) margin from their own balance in standard
+        mode, so the USDC we deposit would not count. Unified account mode makes
+        the one USDC balance back every USDC-collateral dex. The agent key can
+        set it (agentSetAbstraction): no user signature, cannot move funds."""
+        if self._unified:
+            return
+        mode = await _info({"type": "userAbstraction", "user": self.user})
+        if mode not in UNIFIED:
+            res = await self.ex.set_agent_abstraction("u")
+            if not isinstance(res, dict) or res.get("status") != "ok":
+                raise RuntimeError(f"could not enable unified account: {res}")
+            mode = await _info({"type": "userAbstraction", "user": self.user})
+            if mode not in UNIFIED:
+                raise RuntimeError(f"account mode is still {mode}")
+        self._unified = True
 
     async def close(self):
         await self.ex.close()
@@ -212,6 +240,8 @@ class HyperliquidTrader:
                     reduce_only: bool) -> Fill:
         vm = self.hub.market(asset, "hyperliquid")
         try:
+            if vm.hip3:
+                await self.ensure_unified()
             if not reduce_only:
                 await self.ex.set_leverage(int(leverage), vm.symbol,
                                            {"marginMode": "isolated" if vm.hip3 else "cross"})
@@ -232,7 +262,7 @@ class HyperliquidTrader:
             return Fill(size > 0, size, avg, notional * 4.5e-4, bfee,
                         ref=str(filled.get("oid") or order.get("id")),
                         error=None if size > 0 else "order did not fill (IOC)", raw=info)
-        except ccxt.BaseError as e:
+        except (ccxt.BaseError, RuntimeError, httpx.HTTPError) as e:
             return Fill(False, error=f"{type(e).__name__}: {e}")
 
 
