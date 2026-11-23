@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, candles, cash, gasless, logos, rails, router
+from . import auth, candles, cash, gasless, history, logos, rails, router
 from .accounts import Accounts
 from .config import settings
 from .db import db
@@ -276,6 +276,15 @@ def activity(user=Depends(auth.current_user)):
                           (user["id"],)),
             "orders": db.q("SELECT * FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50",
                            (user["id"],))}
+
+
+@app.get("/api/history")
+def trade_history(user=Depends(auth.current_user)):
+    """Closed positions (realized PnL net of fees) and every order, newest first."""
+    orders = db.q("SELECT * FROM orders WHERE user_id=? ORDER BY created_at, id", (user["id"],))
+    closed, realized = history.build(orders)
+    return {"closed": closed[::-1],
+            "trades": [{**o, "realized_pnl": realized.get(o["id"])} for o in orders[::-1][:300]]}
 
 
 @app.post("/api/paper/faucet")

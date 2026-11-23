@@ -320,3 +320,22 @@ def test_gas_true_up(monkeypatch, tmp_path):
     assert 0.0132 + 0.0 + gasless.carried(u) == pytest.approx(total_cost)              # pays exactly the gas
     assert gasless.carried(u.lower()) == gasless.carried(u)
     assert gasless._to_fee(168_000, 20_000_000, 1759.15) == round(168_000 * 2e7 / 1e18 * 1759.15, 6)
+
+
+def test_history_replay():
+    from app.history import build
+    o = lambda i, side, size, px, ro=0, fee=0.0, venue="hyperliquid", asset="BTC": {
+        "id": i, "venue": venue, "asset": asset, "side": side, "size": size, "avg_px": px,
+        "fee": fee, "builder_fee": 0.0, "reduce_only": ro, "status": "filled", "created_at": float(i)}
+    closed, realized = build([
+        o(1, "buy", 1, 100, fee=0.1), o(2, "buy", 1, 110, fee=0.1),     # long 2 @ 105
+        o(3, "sell", 2, 120, ro=1, fee=0.2),                            # close: +30 gross
+        o(4, "sell", 1, 50, asset="ETH"), o(5, "buy", 1, 40, ro=1, asset="ETH"),   # short +10
+        o(6, "sell", 1, 999, ro=1, asset="SOL"),                        # close of unknown open: ignored
+        o(7, "buy", 1, 10, asset="XRP"), o(8, "sell", 3, 12, asset="XRP"),   # flip: +2, short 2 left open
+    ])
+    btc, eth, xrp = closed
+    assert (btc["side"], btc["size"], btc["entry"], btc["exit"]) == ("long", 2, 105, 120)
+    assert abs(btc["pnl"] - (30 - 0.4)) < 1e-9 and abs(realized[3] - 29.8) < 1e-9
+    assert eth["side"] == "short" and eth["pnl"] == 10
+    assert xrp["pnl"] == 2 and 6 not in realized and len(closed) == 3
