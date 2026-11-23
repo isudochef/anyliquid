@@ -17,10 +17,10 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
 export type VenueInfo = { id: string; name: string; chain: string; settle: string;
   taker_bps: number; live: boolean; notes: string[];
   rails: Record<"first" | "repeat", { id: string; label: string; eta_s: number; min_usd: number }> };
-export type Config = { mode: "paper" | "live"; privy_app_id: string | null; gasless?: boolean;
+export type Config = { mode: "paper" | "live"; privy_app_id: string | null; gasless?: boolean; hip3_live?: boolean;
   venues: VenueInfo[]; paper_time_scale: number; max_trade_usd: number | null };
 export type VenueMarket = { venue: string; symbol: string; mark: number;
-  funding_h: number | null; max_leverage: number };
+  funding_h: number | null; max_leverage: number; hip3?: boolean };
 export type AssetRow = { asset: string; category: string; price: number;
   change_24h: number | null; volume_24h: number; max_leverage: number; venues: VenueMarket[] };
 export type Position = { venue: string; asset: string; symbol: string; size: number; entry: number;

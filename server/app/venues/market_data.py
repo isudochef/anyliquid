@@ -254,7 +254,7 @@ class MarketHub:
                 "volume_24h": sum(m.volume_24h for m in ms),
                 "max_leverage": max(m.max_leverage for m in ms),
                 "venues": [{"venue": m.venue, "symbol": m.symbol, "mark": m.mark,
-                            "funding_h": m.funding_h, "max_leverage": m.max_leverage}
+                            "funding_h": m.funding_h, "max_leverage": m.max_leverage, "hip3": m.hip3}
                            for m in sorted(ms, key=lambda m: m.venue)],
             })
         rows.sort(key=lambda r: -r["volume_24h"])

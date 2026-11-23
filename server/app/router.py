@@ -69,6 +69,11 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     if not acc.tradable(venue):
         r.reason = "paper-only in this build"
         return r
+    if settings.live and vm.hip3 and not settings.hip3_live:
+        # HIP-3 markets (xyz:NVDA, ...) margin from a separate per-dex balance,
+        # not the main Hyperliquid account we fund: orders would be rejected.
+        r.reason = "Hyperliquid stock markets not enabled yet"
+        return r
     if settings.live and venue == "pacifica" and not user.get("solana_address"):
         r.reason = "needs your Solana wallet linked"
         return r

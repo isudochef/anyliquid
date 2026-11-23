@@ -107,9 +107,9 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
   // Only exchanges we can actually trade on: all in paper mode, live-enabled ones in live mode.
   const enabled = useMemo(() => new Set(cfg.venues.filter(v => cfg.mode === "paper" || v.live).map(v => v.id)), [cfg]);
   const tradable: Tradable[] = useMemo(() => markets.map(m => {
-    const vs = m.venues.filter(v => enabled.has(v.venue));
+    const vs = m.venues.filter(v => enabled.has(v.venue) && (!v.hip3 || cfg.hip3_live));
     return { ...m, tradable: vs.map(v => v.venue), lev: Math.max(0, ...vs.map(v => v.max_leverage)) };
-  }).filter(m => m.tradable.length), [markets, enabled]);
+  }).filter(m => m.tradable.length), [markets, enabled, cfg.hip3_live]);
 
   const available = (pf?.spendable ?? 0) + (pf ? Object.values(pf.venues).reduce((s, v) => s + (v.exists ? Math.max(0, v.free) : 0), 0) : 0);
   const start = (j: Job) => setJob(j);

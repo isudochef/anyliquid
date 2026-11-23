@@ -108,6 +108,7 @@ def config():
                        for v in VENUES.values()],
             "paper_time_scale": settings.paper_time_scale,
             "gasless": gasless.enabled(),
+            "hip3_live": settings.hip3_live or not settings.live,
             "max_trade_usd": settings.max_trade_usd if settings.live else None}
 
 
