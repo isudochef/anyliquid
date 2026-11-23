@@ -7,7 +7,8 @@ import { TradeSheet } from "./components/TradeSheet";
 import { Portfolio as PortfolioScreen } from "./components/Portfolio";
 import { Account } from "./components/Account";
 import { JobSheet } from "./components/JobSheet";
-import { Ic, Logo } from "./components/Icons";
+import { PositionsScreen } from "./components/Positions";
+import { Ic } from "./components/Icons";
 
 // Drives a job to completion: polls it and performs wallet actions it asks for.
 function useJobDriver(wallet: Wallet, onSettled: () => void) {
@@ -100,7 +101,17 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
   const { watch, toggle } = useWatchlist();
 
   const loadPf = useCallback(() => api<Portfolio>("/portfolio").then(setPf).catch(() => {}), []);
-  const { job, setJob } = useJobDriver(wallet, () => { loadPf(); setHoodTick(t => t + 1); });
+  const queue = useRef<{ venue: string; asset: string }[]>([]);     // "Close all": one close job at a time
+  const nextClose = async () => {
+    const p = queue.current.shift();
+    if (!p) return;
+    try { setJob(await api<Job>("/close", { venue: p.venue, asset: p.asset })); }
+    catch { nextClose(); }
+  };
+  const { job, setJob } = useJobDriver(wallet, () => {
+    loadPf(); setHoodTick(t => t + 1);
+    if (queue.current.length) setTimeout(nextClose, 800);
+  });
   const busy = !!job && ["running", "action_required"].includes(job.status);
 
   useEffect(() => {
@@ -126,7 +137,7 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
 
   const [page, arg] = route;
   const asset = page === "asset" ? tradable.find(m => m.asset === arg) : null;
-  const tab = page === "search" ? "search" : page === "portfolio" ? "portfolio" : page === "account" ? "account" : "home";
+  const tab = ["search", "positions", "portfolio", "account"].includes(page) ? page : "home";
 
   let body: React.ReactNode;
   if (page === "asset") {
@@ -141,8 +152,11 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
             onJob={start} onClose={close} onDeposit={() => { close(); go("account"); }} />)} />
     ) : <div className="screen"><div className="empty">{markets.length ? `${arg} isn't tradable here.` : "Loading…"}</div></div>;
   } else if (page === "search") body = <Search markets={tradable} onOpen={a => go(`asset/${a}`)} />;
+  else if (page === "positions") body = <PositionsScreen positions={pf?.positions ?? []} cfg={cfg} busy={busy}
+    onOpen={a => go(`asset/${a}`)} onClose={closePos}
+    onCloseAll={ps => { queue.current = ps.map(p => ({ venue: p.venue, asset: p.asset })); nextClose(); }} />;
   else if (page === "portfolio") body = <PortfolioScreen pf={pf} cfg={cfg} tick={hoodTick} busy={busy}
-    onOpen={a => go(`asset/${a}`)} onClosePos={closePos}
+    onPositions={() => go("positions")}
     onSweep={async () => start(await api<Job>("/withdraw", {}))}
     onWithdraw={async v => start(await api<Job>("/withdraw", { venue: v }))} />;
   else if (page === "account") body = <Account cfg={cfg} address={wallet.address} email={email} pf={pf}
@@ -157,9 +171,10 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
         <nav className="dock">
           <button className={tab === "home" ? "on" : ""} onClick={() => go("")} aria-label="Home"><Ic.home size={28} /></button>
           <button className={tab === "search" ? "on" : ""} onClick={() => go("search")} aria-label="Search"><Ic.search size={28} /></button>
-          <button className="dock-logo" onClick={() => go("")} aria-label="Markets"><Logo size={30} /></button>
+          <button className={tab === "positions" ? "on" : ""} onClick={() => go("positions")} aria-label="Positions">
+            <Ic.positions size={28} />{!!pf?.positions.length && <span className="count">{pf.positions.length}</span>}</button>
           <button className={tab === "portfolio" ? "on" : ""} onClick={() => go("portfolio")} aria-label="Portfolio">
-            <Ic.wallet size={28} />{!!pf?.positions.length && <span className="dot" />}</button>
+            <Ic.wallet size={28} /></button>
           <button className={tab === "account" ? "on" : ""} onClick={() => go("account")} aria-label="Account"><Ic.user size={28} /></button>
         </nav>)}
       {job && <JobSheet job={job} onDismiss={() => setJob(null)} />}

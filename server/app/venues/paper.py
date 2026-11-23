@@ -54,8 +54,11 @@ class PaperBroker:
         for r in db.q("SELECT * FROM paper_positions WHERE user_id=? AND venue=? AND size != 0",
                       (user_id, venue)):
             vm = self.hub.market(r["asset"], venue)
+            lev = r["leverage"] or 1
+            liq = r["entry"] * (1 - 0.9 / lev if r["size"] > 0 else 1 + 0.9 / lev)
             out.append(Position(venue, r["asset"], vm.symbol if vm else r["asset"], r["size"],
-                                r["entry"], vm.mark if vm else None, r["leverage"]))
+                                r["entry"], vm.mark if vm else None, r["leverage"], liq,
+                                margin_mode="cross", funding=0.0))
         return out
 
     async def account(self, user_id: int, venue: str) -> AccountState:

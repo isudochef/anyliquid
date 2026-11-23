@@ -1,14 +1,13 @@
 import { useState } from "react";
-import type { Config, Portfolio as Pf, Position } from "../api";
+import type { Config, Portfolio as Pf } from "../api";
 import { signedUsd, usd } from "../format";
 import { Balance } from "./Home";
 import { Ic } from "./Icons";
-import { PositionRow } from "./AssetScreen";
 import { UnderTheHood } from "./UnderTheHood";
 
-export function Portfolio({ pf, cfg, tick, busy, onOpen, onClosePos, onSweep, onWithdraw }:
-  { pf: Pf | null; cfg: Config; tick: number; busy: boolean; onOpen: (a: string) => void;
-    onClosePos: (p: Position) => void; onSweep: () => void; onWithdraw: (v: string) => void }) {
+export function Portfolio({ pf, cfg, tick, busy, onPositions, onSweep, onWithdraw }:
+  { pf: Pf | null; cfg: Config; tick: number; busy: boolean; onPositions: () => void;
+    onSweep: () => void; onWithdraw: (v: string) => void }) {
   const [hood, setHood] = useState(false);
   const free = pf ? Object.values(pf.venues).reduce((s, v) => s + (v.exists ? v.free : 0), 0) : 0;
   const sweepable = pf ? Object.values(pf.venues).reduce((s, v) => s + Math.max(0, v.free - 1.5), 0) : 0;
@@ -27,10 +26,12 @@ export function Portfolio({ pf, cfg, tick, busy, onOpen, onClosePos, onSweep, on
       </div>
       {sweepable > 0 && <button className="wide-btn" disabled={busy} onClick={onSweep}>Move {usd(sweepable)} free collateral back to cash</button>}
 
-      <h2 className="sec">Positions</h2>
-      {pf?.positions.length
-        ? pf.positions.map(p => <PositionRow key={p.venue + p.asset} p={p} onOpen={() => onOpen(p.asset)} onClose={busy ? undefined : onClosePos} />)
-        : <div className="empty">No open positions yet.</div>}
+      <button className="link-card" onClick={onPositions}>
+        <div><b>Open positions</b><div className="muted">{pf?.positions.length
+          ? `${pf.positions.length} open · ${usd(pf.positions.reduce((s, p) => s + p.notional, 0))} value` : "None yet"}</div></div>
+        {!!pf?.positions.length && <b className={pf.upnl >= 0 ? "up" : "down"}>{signedUsd(pf.upnl)}</b>}
+        <Ic.back size={20} className="muted flip" />
+      </button>
 
       <button className="sec sec-btn" onClick={() => setHood(h => !h)}>Exchange accounts <Ic.updown size={16} /></button>
       {hood && <UnderTheHood pf={pf} cfg={cfg} tick={tick} onWithdraw={onWithdraw} />}

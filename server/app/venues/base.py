@@ -13,6 +13,9 @@ class Position:
     mark: float | None
     leverage: float | None = None
     liq_price: float | None = None
+    margin: float | None = None        # collateral backing this position, as the venue reports it
+    margin_mode: str | None = None     # "cross" | "isolated"
+    funding: float | None = None       # funding since open, user's view: + received, - paid
 
     @property
     def notional(self) -> float:
@@ -24,9 +27,11 @@ class Position:
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        margin = self.margin if self.margin else \
+            (self.notional / self.leverage if self.leverage else None)
         d.update(side="long" if self.size > 0 else "short", notional=self.notional,
-                 upnl=self.upnl,
-                 margin=(self.notional / self.leverage) if self.leverage else None)
+                 upnl=self.upnl, margin=margin,
+                 roe=(self.upnl / margin * 100) if margin else None)
         return d
 
 

@@ -169,10 +169,14 @@ async def account_state(address: str, hub) -> AccountState:
             continue
         key = hub.by_symbol.get(("hyperliquid", _ccxt_symbol(hub, coin)), coin)
         lev = (p.get("leverage") or {}).get("value")
+        cum = (p.get("cumFunding") or {}).get("sinceOpen")   # HL: + means the user paid
         positions.append(Position("hyperliquid", key, coin, size, float(p.get("entryPx") or 0),
                                   hub.mark(key, "hyperliquid"),
                                   float(lev) if lev else None,
-                                  float(p["liquidationPx"]) if p.get("liquidationPx") else None))
+                                  float(p["liquidationPx"]) if p.get("liquidationPx") else None,
+                                  margin=float(p.get("marginUsed") or 0) or None,
+                                  margin_mode=(p.get("leverage") or {}).get("type"),
+                                  funding=-float(cum) if cum is not None else None))
     usdc = next((b for b in spot.get("balances", []) if b.get("coin") == "USDC"), None)
     if mode in UNIFIED and usdc:
         total, hold = float(usdc.get("total") or 0), float(usdc.get("hold") or 0)

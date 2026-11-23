@@ -32,7 +32,7 @@ export function JobSheet({ job, onDismiss }: { job: Job; onDismiss: () => void }
       {job.status === "done" && job.kind === "trade" && job.result &&
         <div className="ok">Filled {usd(job.result.notional)} at {price(job.result.avg_px)} on {job.params.venue}</div>}
       {job.status === "done" && job.kind === "close" && job.result?.realized_pnl != null &&
-        <div className="ok">Realized {usd(job.result.realized_pnl)}</div>}
+        <div className={job.result.realized_pnl < 0 ? "error" : "ok"}>Realized {usd(job.result.realized_pnl)}</div>}
       {job.status === "failed" && <div className="error">{job.error}</div>}
     </div>
   );

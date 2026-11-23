@@ -46,6 +46,7 @@ const svg = (size = 24, className = "", d: React.ReactNode, fill = false) => (
 export const Ic = {
   home: ({ size, className }: P) => svg(size, className, <path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6H9v6H5.5A1.5 1.5 0 0 1 4 19z" />, true),
   search: ({ size, className }: P) => svg(size, className, <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>),
+  positions: ({ size, className }: P) => svg(size, className, <><path d="M4 19V5M4 19h16" /><path d="m7 14 4-4 3 3 5-6" /></>),
   wallet: ({ size, className }: P) => svg(size, className, <><rect x="3" y="6" width="18" height="14" rx="3" /><path d="M3 10h18M16 15h2" /></>),
   user: ({ size, className }: P) => svg(size, className, <><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></>),
   back: ({ size, className }: P) => svg(size, className, <path d="m15 5-7 7 7 7" />),

@@ -229,6 +229,23 @@ class AsterDriver(VenueDriver):
         return AsterTrader(self.hub, user["address"], va["agent_address"],
                            decrypt(va["agent_key_enc"]))
 
+    async def _funding(self, user, t, asset: str, symbol: str) -> float | None:
+        """Aster reports funding only as income rows: sum this symbol's since the
+        position was opened (first fill after the last close we placed)."""
+        last_close = db.one("SELECT MAX(created_at) AS t FROM orders WHERE user_id=? AND venue='aster' "
+                            "AND asset=? AND reduce_only=1 AND status='filled'", (user["id"], asset))
+        opened = db.one("SELECT MIN(created_at) AS t FROM orders WHERE user_id=? AND venue='aster' "
+                        "AND asset=? AND reduce_only=0 AND status='filled' AND created_at>?",
+                        (user["id"], asset, (last_close or {}).get("t") or 0))
+        if not opened or not opened.get("t"):
+            return None
+        try:
+            rows = await t.v3("v3/income", params={"symbol": symbol, "incomeType": "FUNDING_FEE",
+                                                   "startTime": int(opened["t"] * 1000), "limit": 1000})
+        except ccxt.BaseError:
+            return None
+        return sum(float(r.get("income") or 0) for r in rows if isinstance(r, dict))
+
     async def state(self, user) -> AccountState:
         va = self.va(user)
         if va["status"] != "ready":        # no agent yet -> cannot read the account
@@ -248,11 +265,16 @@ class AsterDriver(VenueDriver):
             if not size:
                 continue
             key, vm = by_id.get(p["symbol"], (p["symbol"], None))
+            iso = p.get("marginType") == "isolated"
+            lev = float(p.get("leverage") or 0) or None
             positions.append(Position("aster", key, p["symbol"], size,
                                       float(p.get("entryPrice") or 0),
                                       float(p.get("markPrice") or 0) or (vm.mark if vm else None),
-                                      float(p.get("leverage") or 0) or None,
-                                      float(p.get("liquidationPrice") or 0) or None))
+                                      lev,
+                                      float(p.get("liquidationPrice") or 0) or None,
+                                      margin=float(p.get("isolatedMargin") or 0) if iso else None,
+                                      margin_mode="isolated" if iso else "cross",
+                                      funding=await self._funding(user, t, key, p["symbol"])))
         # Account totals are USDT-only; a USDC deposit shows up only in its own
         # asset row (seen live 2026-11-18: totals 0, USDC row 10.355). Sum the
         # stablecoin rows (marginBalance includes their unrealized PnL).

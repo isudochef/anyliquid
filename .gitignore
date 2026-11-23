@@ -13,3 +13,4 @@ ss/
 contracts/out/
 contracts/cache/
 web/tsconfig.tsbuildinfo
+backups/

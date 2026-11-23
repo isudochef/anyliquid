@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { Config, Position } from "../api";
-import { apr, compact, px, signedUsd, usd } from "../format";
+import { apr, compact, px } from "../format";
 import { AssetAvatar, Ic, VenueIcon } from "./Icons";
 import { PriceChart } from "./PriceChart";
+import { PositionCard } from "./Positions";
 import type { Tradable } from "./Home";
 
 type Stats = { mark: number | null; index: number | null; open_interest_usd: number | null;
@@ -21,25 +22,6 @@ export function useLive(asset: string | null) {
     return () => es.close();
   }, [asset]);
   return snap;
-}
-
-export function PositionRow({ p, onClose, onOpen }: { p: Position; onClose?: (p: Position) => void; onOpen?: () => void }) {
-  const roe = p.margin ? (p.upnl / p.margin) * 100 : null;
-  return (
-    <div className="prow" onClick={onOpen} role={onOpen ? "button" : undefined}>
-      <AssetAvatar asset={p.asset} venues={[p.venue]} size={44} />
-      <div className="prow-main">
-        <div className="arow-name"><b>{p.asset}</b>
-          <span className={`side-chip ${p.side}`}>{p.leverage ? `${Math.round(p.leverage)}x ` : ""}{p.side === "long" ? "Long" : "Short"}</span></div>
-        <div className="muted">Avg. entry: {px(p.entry)}{p.liq_price ? ` · Liq. ${px(p.liq_price)}` : ""}</div>
-      </div>
-      <div className="arow-px">
-        <b>{usd(p.notional)}</b>
-        <span className={p.upnl >= 0 ? "up" : "down"}>{signedUsd(p.upnl)}{roe != null && ` (${roe.toFixed(1)}%)`}</span>
-      </div>
-      {onClose && <button className="pill-btn" onClick={(e) => { e.stopPropagation(); onClose(p); }}>Close</button>}
-    </div>
-  );
 }
 
 export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, renderTrade, onClose, busy }:
@@ -128,7 +110,7 @@ export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, rende
           <p className="note">Every order goes to the exchange where it costs least: fees, price and funding, plus moving your cash there.</p>
         </>}
         {tab === "position" && (positions.length
-          ? positions.map(p => <PositionRow key={p.venue} p={p} onClose={busy ? undefined : onClose} />)
+          ? positions.map(p => <PositionCard key={p.venue} p={p} venueName={name(p.venue)} busy={busy} onClose={onClose} />)
           : <div className="empty">No open {m.asset} position.<br />Go long if you think it rises, short if it falls.</div>)}
         {tab === "about" && <dl className="about">
           <div><dt>Market</dt><dd>{m.asset}-USD perpetual</dd></div>

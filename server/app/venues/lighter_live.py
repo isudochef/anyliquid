@@ -74,10 +74,16 @@ async def account_state(account_index: int | None, hub) -> AccountState:
         size = size if int(p.get("sign", 1)) == 1 else -size
         sym = p.get("symbol")
         imf = float(p.get("initial_margin_fraction") or 0)
+        iso = int(p.get("margin_mode") or 0) == 1
+        paid = p.get("total_funding_paid_out")
         positions.append(Position("lighter", sym, sym, size, float(p.get("avg_entry_price") or 0),
                                   hub.mark(sym, "lighter"),
                                   (100 / imf) if imf else None,
-                                  float(p["liquidation_price"]) if p.get("liquidation_price") else None))
+                                  float(p["liquidation_price"]) if p.get("liquidation_price") else None,
+                                  margin=(float(p.get("allocated_margin") or 0) if iso
+                                          else float(p.get("position_value") or 0) * imf / 100) or None,
+                                  margin_mode="isolated" if iso else "cross",
+                                  funding=-float(paid) if paid not in (None, "") else None))
     # total_asset_value includes isolated margin; `collateral` alone understates
     # (scanner lesson, lighter_exec.get_balance).
     equity = float(a.get("total_asset_value") or a.get("collateral") or 0)
