@@ -76,6 +76,10 @@ class Settings:
     pacifica_live: bool = _b("PACIFICA_LIVE", False)
     # Aster refuses orders from US server IPs ("Service not available in your region").
     aster_live: bool = _b("ASTER_LIVE", True)
+    # Aster exits via BNB Chain + Relay ($0.11 + Relay vs $0.51 direct). Comma-separated
+    # user ids while it's being tested; "*" for everyone.
+    aster_bsc_users: str = os.environ.get("ASTER_BSC_USERS", "").strip()
+    bsc_rpc: str = os.environ.get("BSC_RPC", "https://bsc-dataseed.bnbchain.org")
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
     # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
     solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")

@@ -28,7 +28,10 @@ import httpx
 from eth_account import Account
 from eth_account.messages import encode_typed_data
 
+from .. import bsc
+from .. import cash as _cash
 from .. import rails as _rails
+from ..config import settings
 from ..auth import decrypt, encrypt, new_agent_key
 from ..config import ARB_USDC, ARBITRUM_CHAIN_ID
 from ..db import db
@@ -96,13 +99,14 @@ WITHDRAW_TYPES = {"Action": [
     {"name": "nonce", "type": "uint256"}, {"name": "aster chain", "type": "string"}]}
 
 
-def withdraw_typed_data(user: str, amount: str, fee: str, nonce: int) -> dict:
+def withdraw_typed_data(user: str, amount: str, fee: str, nonce: int,
+                        chain_id: int = ARBITRUM_CHAIN_ID, chain_name: str = "Arbitrum") -> dict:
     """EIP-712 'Withdraw' action the owner's wallet signs. Destination is pinned
     to the user's own address on Arbitrum (domain chainId = the payout chain)."""
-    return {"domain": {"name": "Aster", "version": "1", "chainId": ARBITRUM_CHAIN_ID,
+    return {"domain": {"name": "Aster", "version": "1", "chainId": chain_id,
                        "verifyingContract": "0x0000000000000000000000000000000000000000"},
             "types": WITHDRAW_TYPES, "primaryType": "Action",
-            "message": {"type": "Withdraw", "destination": user, "destination Chain": "Arbitrum",
+            "message": {"type": "Withdraw", "destination": user, "destination Chain": chain_name,
                         "token": "USDC", "amount": amount, "fee": fee, "nonce": nonce,
                         "aster chain": "Mainnet"}}
 
@@ -292,13 +296,16 @@ class AsterDriver(VenueDriver):
         if not self.onboarded(user):
             raise DepositFailed("Aster account not set up in this app")
         t = self.trader(user)
+        via_bsc = self._bsc_exit(user)
+        chain_id, chain_name = (bsc.BSC_CHAIN_ID, "BSC") if via_bsc else (ARBITRUM_CHAIN_ID, "Arbitrum")
         info = await t.v3("v3/aster/user-withdraw-info", method="POST")    # read-only: agent ok
         chain = (((info.get("balances") or {}).get("USDC") or {}).get("chainBalances") or {}) \
-            .get(str(ARBITRUM_CHAIN_ID)) or {}
+            .get(str(chain_id)) or {}
         max_amt = float(chain.get("perpMaxWithdrawAmount") or 0)
         fee = str(chain.get("withdrawFee") or "")
         if not fee or max_amt <= 0:
-            raise DepositFailed("Aster reports no USDC withdrawable to Arbitrum")
+            raise DepositFailed(f"Aster reports no USDC withdrawable to {chain_name}")
+        bsc_before = await bsc.usdc_units(user["address"]) if via_bsc else 0
         amt = min(amount, max_amt)
         if amt <= float(fee) + 0.5:
             raise DepositFailed(f"${amt:.2f} is too little to cover Aster's ${fee} fee")
@@ -308,16 +315,17 @@ class AsterDriver(VenueDriver):
         for attempt, a in enumerate((amt, amt - float(fee))):
             amt_s = f"{int(a * 100) / 100:.2f}"               # round down to cents
             user_nonce = int(time.time() * 1_000_000)
-            td = withdraw_typed_data(user["address"], amt_s, fee, user_nonce)
+            td = withdraw_typed_data(user["address"], amt_s, fee, user_nonce, chain_id, chain_name)
             res = await job.ask({"kind": "sign", "requests": [{
                 "id": "aster_withdraw", "kind": "typed_data", "typed_data": td,
-                "label": f"Withdraw {amt_s} USDC from Aster to your wallet (fee {fee})"}]})
+                "label": f"Withdraw {amt_s} USDC from Aster to your wallet"
+                         f"{' on BNB Chain' if via_bsc else ''} (fee {fee})"}]})
             wsig = res.get("aster_withdraw")
             if not wsig:
                 raise DepositFailed("missing signature for the Aster withdrawal")
             verify_signer(td, wsig, user["address"])
             query, req_td = v3_request(user["address"], {
-                "chainId": ARBITRUM_CHAIN_ID, "asset": "USDC", "amount": amt_s, "fee": fee,
+                "chainId": chain_id, "asset": "USDC", "amount": amt_s, "fee": fee,
                 "receiver": user["address"], "userNonce": user_nonce, "userSignature": wsig})
             res = await job.ask({"kind": "sign", "requests": [{
                 "id": "aster_request", "kind": "typed_data", "typed_data": req_td,
@@ -340,9 +348,56 @@ class AsterDriver(VenueDriver):
             raise DepositFailed(f"Aster rejected the withdrawal: {last_err}")
         ctx.receive = float(amt_s) - float(fee)            # conservative: fee out of amount
         ctx.note(receive=ctx.receive, aster_fee=fee, aster_amount=amt_s)
-        ctx.sent(aster_withdraw_id=r.get("withdrawId"))
+        ctx.sent(aster_withdraw_id=r.get("withdrawId"), route="bsc" if via_bsc else "arbitrum")
+        if via_bsc:
+            return await self._bsc_to_cash(job, user, ctx, bsc_before)
         await self.wait_cash(user, ctx, timeout_s=600)
         return f"${ctx.receive:,.2f} back in your cash"
+
+    @staticmethod
+    def _bsc_exit(user) -> bool:
+        ids = settings.aster_bsc_users
+        return ids == "*" or str(user["id"]) in {x.strip() for x in ids.split(",")}
+
+    async def _bsc_to_cash(self, job, user, ctx: FundCtx, before: int) -> str:
+        """Second half of the BSC exit: wait for Aster's payout on BNB Chain, make
+        sure the wallet has BNB for gas, then one transfer to a Relay deposit
+        address and Relay pays USDC on Arbitrum."""
+        addr = user["address"]
+        t0 = time.time()
+        expected = int(ctx.receive * 0.97 * 1e18)
+        while True:
+            units = await bsc.usdc_units(addr)
+            if units - before >= expected:
+                break
+            if time.time() - t0 > 600:
+                raise DepositFailed("Aster has not paid out on BNB Chain yet; it will land "
+                                    "in your wallet there")
+            await asyncio.sleep(2)
+        ctx.note(bsc_arrived=units / 1e18, bsc_arrived_s=round(time.time() - t0, 1))
+        drip = await bsc.ensure_gas(addr)
+        if drip:
+            ctx.note(bsc_gas_drip=drip)
+        q = await bsc.relay_exit_quote(addr, units)
+        ctx.note(relay_request_id=q["requestId"])
+        res = await job.ask({"kind": "transactions",
+                             "label": f"Move {units / 1e18:,.2f} USDC from BNB Chain to your cash",
+                             "transactions": _rails.relay_transactions(q)})
+        ctx.note(bsc_tx=res.get("hashes"))
+        t1 = time.time()
+        while time.time() - t1 < 300:
+            s = await _cash.relay_status(q["requestId"])
+            if s == "success":
+                break
+            if s in ("refund", "failure"):
+                raise DepositFailed("Relay refunded the transfer to your wallet on BNB Chain")
+            await asyncio.sleep(1.5)
+        else:
+            raise DepositFailed("Relay has not filled the transfer yet; it will settle or refund")
+        ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])
+        ctx.note(receive=ctx.receive, relay_s=round(time.time() - t1, 1))
+        await self.wait_cash(user, ctx, timeout_s=120)
+        return f"${ctx.receive:,.2f} back in your cash (via BNB Chain, {time.time() - t0:.0f}s after Aster)"
 
     async def onboard(self, job, user):
         agent_addr, agent_key = new_agent_key()

@@ -7,7 +7,7 @@ import {
   createPublicClient, createWalletClient, custom, http, type Hex, type WalletClient,
 } from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
-import { arbitrum } from "viem/chains";
+import { arbitrum, bsc, type Chain } from "viem/chains";
 
 export type TypedData = {
   domain: Record<string, unknown>;
@@ -39,6 +39,11 @@ export const b64 = {
 };
 
 export const arbClient = createPublicClient({ chain: arbitrum, transport: http() });
+const bscClient = createPublicClient({ chain: bsc, transport: http() });
+const CHAINS: Record<number, { chain: Chain; client: typeof arbClient; gas: string }> = {
+  [arbitrum.id]: { chain: arbitrum, client: arbClient, gas: "ETH on Arbitrum" },
+  [bsc.id]: { chain: bsc, client: bscClient as unknown as typeof arbClient, gas: "BNB on BNB Chain" },
+};
 
 export function devWallet(email: string): Wallet {
   const slot = `devwallet:${email.toLowerCase()}`;
@@ -68,10 +73,10 @@ export async function privyWallet(w: {
   const address = w.address as `0x${string}`;
   const client: WalletClient = createWalletClient({ account: address, chain: arbitrum,
     transport: custom(provider) });
-  const selfPaid = async (tx: Tx): Promise<Hex> => {
+  const selfPaid = async (tx: Tx, chain: Chain): Promise<Hex> => {
     await w.switchChain(tx.chainId);
     return client.sendTransaction({
-      account: address, chain: arbitrum, to: tx.to as Hex, data: tx.data as Hex,
+      account: address, chain, to: tx.to as Hex, data: tx.data as Hex,
       value: BigInt(tx.value || "0"),
     });
   };
@@ -79,14 +84,15 @@ export async function privyWallet(w: {
     address, kind: "privy",
     signMessage: (message) => client.signMessage({ account: address, message }),
     signTypedData: (td) => client.signTypedData({ account: address, ...td } as never),
-    // Only used when the server has no gasless relayer: the wallet pays its
-    // own gas. With gasless on, deposits arrive as a signature request instead.
+    // The wallet pays its own gas: Arbitrum deposits when gasless is off, and the
+    // BNB Chain leg of an Aster exit (the server drips the BNB for it first).
     sendTransaction: async (tx) => {
-      const eth = await arbClient.getBalance({ address });
-      if (eth === 0n) throw new Error("This deposit needs a little ETH on Arbitrum for gas "
-        + "(gasless deposits are not switched on).");
-      const hash = await selfPaid(tx);
-      const rc = await arbClient.waitForTransactionReceipt({ hash });
+      const c = CHAINS[tx.chainId];
+      if (!c) throw new Error(`Unsupported chain ${tx.chainId}`);
+      const native = await c.client.getBalance({ address });
+      if (native === 0n) throw new Error(`This step needs a little ${c.gas} for gas.`);
+      const hash = await selfPaid(tx, c.chain);
+      const rc = await c.client.waitForTransactionReceipt({ hash });
       if (rc.status !== "success") throw new Error(`transaction reverted: ${hash}`);
       return hash;
     },
