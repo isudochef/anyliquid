@@ -310,6 +310,16 @@ def activity(user=Depends(auth.current_user)):
 def trade_history(user=Depends(auth.current_user)):
     """Closed positions (realized PnL net of fees) and every order, newest first."""
     orders = db.q("SELECT * FROM orders WHERE user_id=? ORDER BY created_at, id", (user["id"],))
+    # orders saved before the leverage column: take it from the trade request
+    jobs = {r["id"]: r["data"] for r in db.q(
+        "SELECT id, data FROM jobs WHERE user_id=? AND kind='trade'", (user["id"],))} \
+        if any(o.get("leverage") is None for o in orders) else {}
+    for o in orders:
+        if o.get("leverage") is None and o.get("job_id") in jobs:
+            try:
+                o["leverage"] = json.loads(jobs[o["job_id"]]).get("params", {}).get("leverage")
+            except ValueError:
+                pass
     closed, realized, lots = history.build(orders)
     return {"closed": closed[::-1], "open": lots,
             "trades": [{**o, "realized_pnl": realized.get(o["id"])} for o in orders[::-1][:300]]}

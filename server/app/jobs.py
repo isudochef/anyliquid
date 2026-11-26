@@ -205,7 +205,7 @@ class JobRunner:
             await self._onboard(j, s_onb, venue)
         j.start(s_ord, "Placing order")
         fill = await self._place(user, venue, p["asset"], p["side"], r["qty"], p["leverage"], False)
-        self._record_order(user, j, venue, p["asset"], p["side"], fill, False)
+        self._record_order(user, j, venue, p["asset"], p["side"], fill, False, p["leverage"])
         if not fill.ok:
             raise JobFailed(f"order rejected: {fill.error}")
         j.done(s_ord, f"Filled {fill.size:.6g} @ {fill.avg_px:,.6g}")
@@ -221,14 +221,14 @@ class JobRunner:
             raise JobFailed(f"live-mode cap ${settings.max_trade_usd:g} notional")
         return await self.acc.driver(venue).trader(user).place(asset, side, qty, leverage, reduce_only)
 
-    def _record_order(self, user, j, venue, asset, side, fill, reduce_only):
+    def _record_order(self, user, j, venue, asset, side, fill, reduce_only, leverage=None):
         db.x("INSERT INTO orders(user_id, job_id, venue, asset, side, size, notional, avg_px, fee, "
-             "builder_fee, reduce_only, status, venue_ref, error, created_at) "
-             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             "builder_fee, reduce_only, status, venue_ref, error, created_at, leverage) "
+             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
              (user["id"], j.id, venue, asset, side, fill.size,
               fill.size * (fill.avg_px or 0), fill.avg_px, fill.fee, fill.builder_fee,
               int(reduce_only), "filled" if fill.ok else "rejected", fill.ref, fill.error,
-              time.time()))
+              time.time(), leverage))
 
     # ---- funding ---------------------------------------------------------
     async def _fund(self, j: Job, s: dict, venue: str, q: dict) -> None:
@@ -338,7 +338,7 @@ class JobRunner:
         j.start(s, "Placing reduce-only order")
         side = "sell" if pos.size > 0 else "buy"
         fill = await self._place(user, venue, asset, side, abs(pos.size), pos.leverage or 1, True)
-        self._record_order(user, j, venue, asset, side, fill, True)
+        self._record_order(user, j, venue, asset, side, fill, True, pos.leverage)
         if not fill.ok:
             raise JobFailed(f"close rejected: {fill.error}")
         pnl = (fill.raw or {}).get("realized_pnl")

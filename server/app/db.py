@@ -110,6 +110,9 @@ class DB:
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(users)")}
         if "solana_address" not in cols:   # Pacifica account owner (Privy Solana wallet)
             self.conn.execute("ALTER TABLE users ADD COLUMN solana_address TEXT")
+        ocols = {r["name"] for r in self.conn.execute("PRAGMA table_info(orders)")}
+        if "leverage" not in ocols:         # position leverage at the time of the fill
+            self.conn.execute("ALTER TABLE orders ADD COLUMN leverage REAL")
 
     def q(self, sql: str, args: tuple = ()) -> list[dict]:
         with self.lock:

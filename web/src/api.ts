@@ -57,10 +57,10 @@ export type Move = { id: number; src: string; dst: string; amount: number; fee: 
   status: string; created_at: number };
 export type Order = { id: number; venue: string; asset: string; side: string; size: number;
   notional: number; avg_px: number; fee: number; builder_fee: number; reduce_only: number;
-  status: string; error: string | null; created_at: number; realized_pnl?: number | null };
+  status: string; error: string | null; created_at: number; realized_pnl?: number | null; leverage?: number | null };
 export type ClosedPosition = { venue: string; asset: string; side: "long" | "short"; size: number;
   entry: number; exit: number; pnl: number; gross_pnl: number; fees: number; entry_value: number;
-  opened_at: number; closed_at: number; fills: number };
+  opened_at: number; closed_at: number; fills: number; leverage: number | null };
 export type OpenLot = { venue: string; asset: string; side: "long" | "short"; entry: number; size: number;
-  opened_at: number; fees: number };
+  opened_at: number; fees: number; leverage: number | null };
 export type History = { closed: ClosedPosition[]; open: OpenLot[]; trades: Order[] };

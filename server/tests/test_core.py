@@ -328,7 +328,7 @@ def test_history_replay():
         "id": i, "venue": venue, "asset": asset, "side": side, "size": size, "avg_px": px,
         "fee": fee, "builder_fee": 0.0, "reduce_only": ro, "status": "filled", "created_at": float(i)}
     closed, realized, lots = build([
-        o(1, "buy", 1, 100, fee=0.1), o(2, "buy", 1, 110, fee=0.1),     # long 2 @ 105
+        {**o(1, "buy", 1, 100, fee=0.1), "leverage": 5}, o(2, "buy", 1, 110, fee=0.1),     # long 2 @ 105
         o(3, "sell", 2, 120, ro=1, fee=0.2),                            # close: +30 gross
         o(4, "sell", 1, 50, asset="ETH"), o(5, "buy", 1, 40, ro=1, asset="ETH"),   # short +10
         o(6, "sell", 1, 999, ro=1, asset="SOL"),                        # close of unknown open: ignored
@@ -337,6 +337,7 @@ def test_history_replay():
     btc, eth, xrp = closed
     assert (btc["side"], btc["size"], btc["entry"], btc["exit"]) == ("long", 2, 105, 120)
     assert abs(btc["pnl"] - (30 - 0.4)) < 1e-9 and abs(realized[3] - 29.8) < 1e-9
+    assert btc["leverage"] == 5 and eth["leverage"] is None
     assert eth["side"] == "short" and eth["pnl"] == 10
     assert xrp["pnl"] == 2 and 6 not in realized and len(closed) == 3
     assert [(l["asset"], l["side"], l["size"], l["entry"]) for l in lots] == [("XRP", "short", 2, 12)]

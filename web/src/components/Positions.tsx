@@ -59,7 +59,7 @@ function TradeRow({ o, venueName, onOpen }: { o: Order; venueName: string; onOpe
       <div className="prow-main">
         <div className="arow-name"><b>{verb} {o.asset}</b>
           {o.reduce_only ? <span className="side-chip close">Close</span>
-            : <span className={`side-chip ${o.side === "buy" ? "long" : "short"}`}>{o.side === "buy" ? "Long" : "Short"}</span>}</div>
+            : <span className={`side-chip ${o.side === "buy" ? "long" : "short"}`}>{o.leverage ? `${Math.round(o.leverage)}x ` : ""}{o.side === "buy" ? "Long" : "Short"}</span>}</div>
         <div className="muted small">{ok ? `${coins(o.size, o.asset)} @ ${px(o.avg_px)}` : (o.error ?? "Rejected").slice(0, 70)}</div>
         <div className="muted small">{venueName} · {when(o.created_at)}</div>
       </div>

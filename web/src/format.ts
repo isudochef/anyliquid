@@ -1,9 +1,12 @@
+// rounds first, so a value that shows as zero never gets a sign ("-$0.00")
+const round = (n: number, dp: number) => { const r = Math.round(n * 10 ** dp) / 10 ** dp; return r === 0 ? 0 : r; };
+
 export const usd = (n: number | null | undefined, dp = 2) =>
   n == null || !isFinite(n) ? "—"
-    : (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US",
+    : (round(n, dp) < 0 ? "-$" : "$") + Math.abs(round(n, dp)).toLocaleString("en-US",
       { minimumFractionDigits: dp, maximumFractionDigits: dp });
 
-export const signedUsd = (n: number, dp = 2) => (n > 0 ? "+" : "") + usd(n, dp);
+export const signedUsd = (n: number, dp = 2) => (round(n, dp) > 0 ? "+" : "") + usd(n, dp);
 
 /** Price with precision that scales with size: 60,743 · 1,705.3 · 62.775 · 0.50142 */
 export function price(n: number | null | undefined) {

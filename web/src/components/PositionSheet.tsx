@@ -33,7 +33,9 @@ export function ClosedRow({ c, onOpen }: { c: ClosedPosition; onOpen: () => void
   return (
     <button className="mrow" onClick={onOpen}>
       <AssetAvatar asset={c.asset} venues={[c.venue]} size={52} />
-      <div className="mrow-main"><b>{c.asset}</b><span className="muted">{when(c.closed_at)}</span></div>
+      <div className="mrow-main">
+        <b>{c.asset} <span className={`side-chip ${c.side}`}>{lev(c)}{c.side === "long" ? "Long" : "Short"}</span></b>
+        <span className="muted">{when(c.closed_at)}</span></div>
       <div className="mrow-right"><b className={c.pnl >= 0 ? "up" : "down"}>{signedUsd(c.pnl)}</b>
         <Pct v={c.entry_value ? c.pnl / c.entry_value * 100 : null} /></div>
     </button>
@@ -109,7 +111,7 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
         {p || c ? (
           <div className="ps-card">
             <div className="ps-card-body">
-              <span className={`side-chip ${side}`}>{p ? lev(p) : ""}{side === "long" ? "Long" : "Short"}</span>
+              <span className={`side-chip ${side}`}>{lev(p ?? c!)}{side === "long" ? "Long" : "Short"}</span>
               <div className="ps-row">
                 <div><b className="ps-big">{usd(p ? p.notional : c!.entry_value)}</b>
                   <span className="muted">{p ? <>Margin {usd(p.margin)}{p.margin_mode && ` · ${p.margin_mode === "isolated" ? "Isolated" : "Cross"}`}</>

@@ -17,7 +17,7 @@ EPS = 1e-9
 def _new(o: dict, side: str) -> dict:
     return {"venue": o["venue"], "asset": o["asset"], "side": side, "qty": 0.0, "entry": 0.0,
             "max_size": 0.0, "opened_at": o["created_at"], "pnl": 0.0, "fees": 0.0,
-            "exit_qty": 0.0, "exit_val": 0.0, "fills": 0}
+            "exit_qty": 0.0, "exit_val": 0.0, "fills": 0, "leverage": o.get("leverage")}
 
 
 def build(orders: list[dict]) -> tuple[list[dict], dict[int, float], list[dict]]:
@@ -43,6 +43,7 @@ def build(orders: list[dict]) -> tuple[list[dict], dict[int, float], list[dict]]
             p["entry"] = (p["entry"] * abs(p["qty"]) + px * abs(q)) / abs(new)
             p["qty"], p["fees"], p["fills"] = new, p["fees"] + fee, p["fills"] + 1
             p["max_size"] = max(p["max_size"], abs(new))
+            p["leverage"] = o.get("leverage") or p["leverage"]
             continue
         d = 1 if p["qty"] > 0 else -1
         close = min(abs(q), abs(p["qty"]))
@@ -62,7 +63,7 @@ def build(orders: list[dict]) -> tuple[list[dict], dict[int, float], list[dict]]
                            "pnl": p["pnl"] - p["fees"], "gross_pnl": p["pnl"], "fees": p["fees"],
                            "entry_value": p["max_size"] * p["entry"],
                            "opened_at": p["opened_at"], "closed_at": o["created_at"],
-                           "fills": p["fills"]})
+                           "fills": p["fills"], "leverage": p["leverage"] or o.get("leverage")})
             book[key] = None
             rest = abs(q) - close
             if rest > tol and not o.get("reduce_only"):     # flip: remainder opens the other side
@@ -70,6 +71,7 @@ def build(orders: list[dict]) -> tuple[list[dict], dict[int, float], list[dict]]
                 n["qty"], n["entry"], n["max_size"] = rest * (1 if q > 0 else -1), px, rest
                 n["fees"], n["fills"] = fee - close_fee, 1
     lots = [{"venue": p["venue"], "asset": p["asset"], "side": p["side"], "entry": p["entry"],
-             "size": abs(p["qty"]), "opened_at": p["opened_at"], "fees": p["fees"]}
+             "size": abs(p["qty"]), "opened_at": p["opened_at"], "fees": p["fees"],
+             "leverage": p["leverage"]}
             for p in book.values() if p and abs(p["qty"]) > EPS * max(1.0, p["max_size"])]
     return closed, realized, lots
