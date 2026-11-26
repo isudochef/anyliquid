@@ -3,20 +3,22 @@
 // as bottom sheets from here.
 import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, type Config, type History, type Portfolio, type Position } from "../api";
+import { api, type Config, type History, type Portfolio } from "../api";
 import { signedUsd, usd } from "../format";
 import { Balance } from "./Home";
-import { AssetAvatar, Ic, VenueIcon } from "./Icons";
+import { Ic, VenueIcon } from "./Icons";
 import { Button, IconButton, OptionCard, ProfileAvatar, Segmented, Sheet, handleFor, useCopy } from "./ui";
 import { UnderTheHood } from "./UnderTheHood";
+import { ClosedRow, PositionRow, type SheetTarget } from "./PositionSheet";
 
 type Range = "24h" | "7d" | "30d" | "all";
 
 export function Profile({ cfg, address, email, pf, tick, busy, onOpenAsset, onPositions, onSweep, onWithdraw,
-  onExport, onLogout, onDeposit }:
+  onExport, onLogout, onDeposit, onPosition }:
   { cfg: Config; address: string; email: string | null; pf: Portfolio | null; tick: number; busy: boolean;
     onOpenAsset: (a: string) => void; onPositions: (tab?: string) => void; onSweep: () => void;
-    onWithdraw: (venue: string) => void; onExport?: () => void; onLogout: () => void; onDeposit: () => void }) {
+    onWithdraw: (venue: string) => void; onExport?: () => void; onLogout: () => void; onDeposit: () => void;
+    onPosition: (t: SheetTarget) => void }) {
   const [sheet, setSheet] = useState<null | "settings" | "exchanges">(null);
   const [hist, setHist] = useState<History | null>(null);
   const [joined, setJoined] = useState<number | null>(null);
@@ -66,15 +68,11 @@ export function Profile({ cfg, address, email, pf, tick, busy, onOpenAsset, onPo
           { id: "open", label: <>Open{n > 0 && <i className="live-dot" />}</> }, { id: "closed", label: "Closed" }]} />
       </div>
       {tab === "open"
-        ? (n ? pf!.positions.map(p => <OpenRow key={p.venue + p.asset} p={p} onOpen={() => onOpenAsset(p.asset)} />)
+        ? (n ? pf!.positions.map(p => <PositionRow key={p.venue + p.asset} p={p}
+              onOpen={() => onPosition({ kind: "open", venue: p.venue, asset: p.asset })} />)
           : <EmptyLine text="No open positions. Pick a market and go long or short." />)
         : (hist?.closed.length ? hist.closed.slice(0, 20).map(c => (
-            <button key={c.venue + c.asset + c.closed_at} className="mrow" onClick={() => onOpenAsset(c.asset)}>
-              <AssetAvatar asset={c.asset} venues={[c.venue]} size={52} />
-              <div className="mrow-main"><b>{c.asset}</b><span className="muted">{dateTime(c.closed_at)}</span></div>
-              <div className="mrow-right"><b className={c.pnl >= 0 ? "up" : "down"}>{signedUsd(c.pnl)}</b>
-                <Pct v={c.entry_value ? c.pnl / c.entry_value * 100 : null} /></div>
-            </button>))
+            <ClosedRow key={c.venue + c.asset + c.closed_at} c={c} onOpen={() => onPosition({ kind: "closed", c })} />))
           : <EmptyLine text="Positions you close show up here with their result." />)}
       {(tab === "closed" ? (hist?.closed.length ?? 0) > 20 : false) &&
         <Button kind="secondary" size="md" onClick={() => onPositions("closed")}>See all</Button>}
@@ -87,23 +85,7 @@ export function Profile({ cfg, address, email, pf, tick, busy, onOpenAsset, onPo
   );
 }
 
-function OpenRow({ p, onOpen }: { p: Position; onOpen: () => void }) {
-  return (
-    <button className="mrow" onClick={onOpen}>
-      <AssetAvatar asset={p.asset} venues={[p.venue]} size={52} />
-      <div className="mrow-main">
-        <b>{p.asset} <span className={`side-chip ${p.side}`}>{p.leverage ? `${Math.round(p.leverage)}x ` : ""}{p.side === "long" ? "Long" : "Short"}</span></b>
-        <span className="muted">{usd(p.notional)} position</span>
-      </div>
-      <div className="mrow-right"><b className={p.upnl >= 0 ? "up" : "down"}>{signedUsd(p.upnl)}</b><Pct v={p.roe} /></div>
-    </button>
-  );
-}
-
-const Pct = ({ v }: { v: number | null | undefined }) => v == null ? null
-  : <span className={`chg ${v >= 0 ? "up" : "down"}`}><i>{v >= 0 ? "▲" : "▼"}</i>{Math.abs(v).toFixed(2)}%</span>;
 const EmptyLine = ({ text }: { text: string }) => <div className="empty-line">{text}</div>;
-const dateTime = (t: number) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const holdText = (s: number) => s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 172800
   ? `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m` : `${Math.round(s / 86400)}d`;
 

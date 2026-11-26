@@ -343,7 +343,7 @@ class JobRunner:
             raise JobFailed(f"close rejected: {fill.error}")
         pnl = (fill.raw or {}).get("realized_pnl")
         if pnl is None:                     # venue didn't say: replay our fills (net of fees)
-            closed, _ = history.build(db.q("SELECT * FROM orders WHERE user_id=? AND venue=? AND asset=?",
+            closed, _, _ = history.build(db.q("SELECT * FROM orders WHERE user_id=? AND venue=? AND asset=?",
                                            (user["id"], venue, asset)))
             pnl = closed[-1]["pnl"] if closed else None
         j.done(s, f"Closed {fill.size:.6g} @ {fill.avg_px:,.6g}")

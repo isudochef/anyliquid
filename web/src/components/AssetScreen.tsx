@@ -24,12 +24,13 @@ export function useLive(asset: string | null) {
   return snap;
 }
 
-export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, renderTrade, onClose, busy }:
+export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, renderTrade, onClose, busy, initialSide }:
   { m: Tradable; cfg: Config; positions: Position[]; watched: boolean; onWatch: () => void; onBack: () => void;
+    initialSide?: "buy" | "sell";
     renderTrade: (side: "buy" | "sell", oi: number | null, live: number, close: () => void) => React.ReactNode;
     onClose: (p: Position) => void; busy: boolean }) {
   const snap = useLive(m.asset);
-  const [side, setSide] = useState<"buy" | "sell" | null>(null);
+  const [side, setSide] = useState<"buy" | "sell" | null>(initialSide ?? null);
   const [tab, setTab] = useState<"venues" | "position" | "about">(positions.length ? "position" : "venues");
   const [copied, setCopied] = useState(false);
   const rows = (snap?.venues ?? []).filter(v => m.tradable.includes(v.venue));

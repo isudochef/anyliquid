@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type ClosedPosition, type Config, type History, type Order, type Position } from "../api";
+import { api, type Config, type History, type Order, type Position } from "../api";
 import { px, signedUsd, usd } from "../format";
 import { AssetAvatar, Ic } from "./Icons";
+import { ClosedRow, PositionRow, type SheetTarget } from "./PositionSheet";
 
 const coins = (n: number, asset: string) =>
   `${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: Math.abs(n) >= 100 ? 1 : Math.abs(n) >= 1 ? 3 : 5 })} ${asset}`;
@@ -48,40 +49,6 @@ const when = (t: number) => {
   if (d.toDateString() === new Date(now.getTime() - 864e5).toDateString()) return `Yesterday ${time}`;
   return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 };
-const held = (s: number) => s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 * 2
-  ? `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m` : `${Math.round(s / 86400)}d`;
-const pctOf = (n: number, base: number) => base ? `${n >= 0 ? "+" : ""}${(n / base * 100).toFixed(2)}%` : "";
-
-/** A position that has been closed: what it made after fees. */
-function ClosedCard({ c, venueName, onOpen }: { c: ClosedPosition; venueName: string; onOpen: () => void }) {
-  const up = c.pnl >= 0;
-  return (
-    <div className="pcard">
-      <button className="pcard-head" onClick={onOpen}>
-        <AssetAvatar asset={c.asset} venues={[c.venue]} size={46} />
-        <div className="prow-main">
-          <div className="arow-name"><b>{c.asset}</b>
-            <span className={`side-chip ${c.side}`}>{c.side === "long" ? "Long" : "Short"}</span></div>
-          <div className="muted">on {venueName} · {when(c.closed_at)}</div>
-        </div>
-        <div className="arow-px">
-          <b className={up ? "up" : "down"}>{signedUsd(c.pnl)}</b>
-          <span className={up ? "up" : "down"}>{pctOf(c.pnl, c.entry_value)}</span>
-        </div>
-      </button>
-      <dl className="pgrid">
-        <div><dt>Size</dt><dd>{coins(c.size, c.asset)}</dd></div>
-        <div><dt>Position value</dt><dd>{usd(c.entry_value)}</dd></div>
-        <div><dt>Entry price</dt><dd>{px(c.entry)}</dd></div>
-        <div><dt>Exit price</dt><dd>{px(c.exit)}</dd></div>
-        <div><dt>Price PnL</dt><dd className={c.gross_pnl >= 0 ? "up" : "down"}>{signedUsd(c.gross_pnl)}</dd></div>
-        <div><dt>Fees</dt><dd>-{usd(c.fees, c.fees < 0.1 ? 3 : 2)}</dd></div>
-        <div><dt>Opened</dt><dd>{when(c.opened_at)}</dd></div>
-        <div><dt>Held</dt><dd>{held(c.closed_at - c.opened_at)}</dd></div>
-      </dl>
-    </div>
-  );
-}
 
 function TradeRow({ o, venueName, onOpen }: { o: Order; venueName: string; onOpen: () => void }) {
   const ok = o.status === "filled";
@@ -108,8 +75,9 @@ function TradeRow({ o, venueName, onOpen }: { o: Order; venueName: string; onOpe
 type Sort = "value" | "pnl" | "asset";
 type Tab = "open" | "closed" | "history";
 
-export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onCloseAll, initialTab }:
+export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onCloseAll, initialTab, onPosition }:
   { positions: Position[]; cfg: Config; busy: boolean; onOpen: (a: string) => void; initialTab?: string;
+    onPosition: (t: SheetTarget) => void;
     onClose: (p: Position) => void; onCloseAll: (ps: Position[]) => void }) {
   const [sort, setSort] = useState<Sort>("value");
   const [tab, setTab] = useState<Tab>(initialTab === "closed" || initialTab === "history" ? initialTab : "open");
@@ -134,7 +102,7 @@ export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onClose
           {{ open: `Open${positions.length ? ` ${positions.length}` : ""}`, closed: "Closed", history: "History" }[k]}</button>)}
       </div>
 
-      {tab === "closed" ? <ClosedTab h={hist} name={name} onOpen={onOpen} />
+      {tab === "closed" ? <ClosedTab h={hist} onPosition={onPosition} />
       : tab === "history" ? <HistoryTab h={hist} name={name} onOpen={onOpen} />
       : positions.length > 0 ? <>
         <div className="pos-hero">
@@ -152,8 +120,8 @@ export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onClose
           {(["value", "pnl", "asset"] as Sort[]).map(s => <button key={s} className={sort === s ? "on" : ""} onClick={() => setSort(s)}>
             {{ value: "Value", pnl: "PnL", asset: "A–Z" }[s]}</button>)}
         </div>
-        {rows.map(p => <PositionCard key={p.venue + p.asset} p={p} venueName={name(p.venue)} busy={busy}
-          onOpen={() => onOpen(p.asset)} onClose={onClose} />)}
+        {rows.map(p => <PositionRow key={p.venue + p.asset} p={p}
+          onOpen={() => onPosition({ kind: "open", venue: p.venue, asset: p.asset })} />)}
       </> : <div className="empty big-empty"><Ic.wallet size={40} className="muted" />
         <div>No open positions</div><div className="muted small">Open a long or short from any market. Every position shows up here.</div></div>}
 
@@ -173,7 +141,7 @@ export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onClose
   );
 }
 
-function ClosedTab({ h, name, onOpen }: { h: History | null; name: (v: string) => string; onOpen: (a: string) => void }) {
+function ClosedTab({ h, onPosition }: { h: History | null; onPosition: (t: SheetTarget) => void }) {
   if (!h) return <div className="empty">Loading…</div>;
   if (!h.closed.length) return <div className="empty big-empty"><Ic.history size={40} className="muted" />
     <div>No closed positions yet</div><div className="muted small">When you close a position, its result after fees shows up here.</div></div>;
@@ -190,7 +158,7 @@ function ClosedTab({ h, name, onOpen }: { h: History | null; name: (v: string) =
       </div>
     </div>
     <div className="sortbar"><span className="muted">After fees · funding not included</span></div>
-    {h.closed.map(c => <ClosedCard key={`${c.venue}${c.asset}${c.closed_at}`} c={c} venueName={name(c.venue)} onOpen={() => onOpen(c.asset)} />)}
+    {h.closed.map(c => <ClosedRow key={`${c.venue}${c.asset}${c.closed_at}`} c={c} onOpen={() => onPosition({ kind: "closed", c })} />)}
   </>;
 }
 

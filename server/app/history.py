@@ -20,8 +20,9 @@ def _new(o: dict, side: str) -> dict:
             "exit_qty": 0.0, "exit_val": 0.0, "fills": 0}
 
 
-def build(orders: list[dict]) -> tuple[list[dict], dict[int, float]]:
-    """(closed positions oldest-first, {order id: realized pnl net of its fee})."""
+def build(orders: list[dict]) -> tuple[list[dict], dict[int, float], list[dict]]:
+    """(closed positions oldest-first, {order id: realized pnl net of its fee},
+    still-open lots: venue, asset, side, entry, opened_at, fees so far)."""
     book: dict[tuple, dict] = {}
     closed: list[dict] = []
     realized: dict[int, float] = {}
@@ -68,4 +69,7 @@ def build(orders: list[dict]) -> tuple[list[dict], dict[int, float]]:
                 n = book[key] = _new(o, "long" if q > 0 else "short")
                 n["qty"], n["entry"], n["max_size"] = rest * (1 if q > 0 else -1), px, rest
                 n["fees"], n["fills"] = fee - close_fee, 1
-    return closed, realized
+    lots = [{"venue": p["venue"], "asset": p["asset"], "side": p["side"], "entry": p["entry"],
+             "size": abs(p["qty"]), "opened_at": p["opened_at"], "fees": p["fees"]}
+            for p in book.values() if p and abs(p["qty"]) > EPS * max(1.0, p["max_size"])]
+    return closed, realized, lots

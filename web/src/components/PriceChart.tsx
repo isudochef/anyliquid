@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ColorType, CrosshairMode, LineStyle, createChart,
-  type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+  type IChartApi, type IPriceLine, type ISeriesApi, type SeriesMarker, type Time, type UTCTimestamp } from "lightweight-charts";
 import { api } from "../api";
 import { price } from "../format";
 import { Ic } from "./Icons";
@@ -12,17 +12,31 @@ const STEP: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "1h": 36
 
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
-/** Candles (or a line) for one asset, with the live price folded into the last bar. */
-export function PriceChart({ asset, live }: { asset: string; live: number | null }) {
+export type ChartLine = { price: number; title: string; color: string };
+export type ChartMark = { t: number; side: "buy" | "sell" };
+
+/** Range that shows a moment `t` (unix s) with some context. */
+export function rangeFor(t: number): string {
+  const age = Date.now() / 1000 - t;
+  return age < 20 * 3600 ? "1D" : age < 6 * 86400 ? "1W" : age < 80 * 86400 ? "3M" : age < 170 * 86400 ? "6M" : "1Y";
+}
+
+/** Candles (or a line) for one asset, with the live price folded into the last bar.
+ *  Optional horizontal lines (entry, liquidation) and B/S markers at fill times. */
+export function PriceChart({ asset, live, lines, marks, initialRange, compact }:
+  { asset: string; live: number | null; lines?: ChartLine[]; marks?: ChartMark[]; initialRange?: string; compact?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Area"> | null>(null);
   const last = useRef<Candle | null>(null);
-  const [range, setRange] = useState<string>("1D");
-  const [interval, setInterval_] = useState<string>("15m");
+  const r0 = RANGES.find(r => r[0] === initialRange) ?? RANGES[0];
+  const [range, setRange] = useState<string>(r0[0]);
+  const [interval, setInterval_] = useState<string>(r0[1]);
+  const drawn = useRef<IPriceLine[]>([]);
   const [line, setLine] = useState(false);
   const [menu, setMenu] = useState(false);
   const [state, setState] = useState<"loading" | "ok" | "empty" | "error">("loading");
+  const [loaded, setLoaded] = useState(0);
 
   // chart + series
   useEffect(() => {
@@ -66,12 +80,29 @@ export function PriceChart({ asset, live }: { asset: string; live: number | null
           ({ time: c[0] as UTCTimestamp, open: c[1], high: c[2], low: c[3], close: c[4] })));
         if (first) chart.current?.timeScale().fitContent();
         setState(cs.length ? "ok" : "empty");
+        setLoaded(v => v + 1);
       } catch { if (!stop && first) setState("error"); }
     };
     load(true);
     const t = setInterval(() => load(false), 30000);
     return () => { stop = true; clearInterval(t); };
   }, [asset, interval, range, line]);
+
+  // entry / liquidation lines and B/S markers
+  useEffect(() => {
+    const s = series.current;
+    if (!s) return;
+    drawn.current.forEach(l => { try { s.removePriceLine(l); } catch { /* series replaced */ } });
+    drawn.current = (lines ?? []).filter(l => l.price > 0).map(l => s.createPriceLine({
+      price: l.price, color: l.color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.title }));
+    const step = STEP[interval];
+    const ms: SeriesMarker<Time>[] = (marks ?? []).map(m => ({
+      time: (Math.floor(m.t / step) * step) as UTCTimestamp,
+      position: m.side === "buy" ? "belowBar" : "aboveBar", shape: "circle",
+      color: m.side === "buy" ? css("--up") : css("--down"), text: m.side === "buy" ? "B" : "S", size: 2 }));
+    ms.sort((a, b) => (a.time as number) - (b.time as number));
+    try { s.setMarkers(ms); } catch { /* time not in data */ }
+  }, [loaded, JSON.stringify(lines), JSON.stringify(marks), line]);
 
   // live price into the current bar
   useEffect(() => {
@@ -89,12 +120,12 @@ export function PriceChart({ asset, live }: { asset: string; live: number | null
   }, [live, state]);
 
   return (
-    <div className="chart-wrap">
+    <div className={`chart-wrap ${compact ? "compact" : ""}`}>
       <div className="chart" ref={el}>
         {state !== "ok" && <div className="chart-msg">{state === "loading" ? "Loading chart…"
           : state === "empty" ? "No price history for this range" : "Chart unavailable"}</div>}
       </div>
-      <div className="grabber" />
+      {!compact && <div className="grabber" />}
       <div className="ranges">
         <div className="ivl">
           <button className="ivl-btn" onClick={() => setMenu(m => !m)}>

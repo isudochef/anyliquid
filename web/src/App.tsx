@@ -9,6 +9,7 @@ import { JobSheet } from "./components/JobSheet";
 import { PositionsScreen } from "./components/Positions";
 import { Ic } from "./components/Icons";
 import { ProfileAvatar } from "./components/ui";
+import { PositionSheet, type SheetTarget } from "./components/PositionSheet";
 
 // Drives a job to completion: polls it and performs wallet actions it asks for.
 function useJobDriver(wallet: Wallet, onSettled: () => void) {
@@ -135,6 +136,8 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
   const closePos = async (p: { venue: string; asset: string }) => start(await api<Job>("/close", { venue: p.venue, asset: p.asset }));
   const faucet = async () => { await api("/paper/faucet", {}); loadPf(); setHoodTick(t => t + 1); };
   const [deposit, setDeposit] = useState(false);
+  const [posSheet, setPosSheet] = useState<SheetTarget | null>(null);
+  useEffect(() => { setPosSheet(null); }, [location.hash]);
 
   const [page0, arg] = route;
   const page = page0 === "portfolio" || page0 === "account" ? "profile" : page0;
@@ -144,7 +147,8 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
   let body: React.ReactNode;
   if (page === "asset") {
     body = asset ? (
-      <AssetScreen key={asset.asset} m={asset} cfg={cfg} busy={busy}
+      <AssetScreen key={asset.asset + (route[2] ?? "")} m={asset} cfg={cfg} busy={busy}
+        initialSide={route[2] === "long" ? "buy" : route[2] === "short" ? "sell" : undefined}
         positions={pf?.positions.filter(p => p.asset === asset.asset) ?? []}
         watched={watch.has(asset.asset)} onWatch={() => toggle(asset.asset)}
         onBack={() => history.length > 1 ? history.back() : go("")}
@@ -155,13 +159,13 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
     ) : <div className="screen"><div className="empty">{markets.length ? `${arg} isn't tradable here.` : "Loading…"}</div></div>;
   } else if (page === "search") body = <Search markets={tradable} onOpen={a => go(`asset/${a}`)} />;
   else if (page === "positions") body = <PositionsScreen key={arg ?? "open"} initialTab={arg} positions={pf?.positions ?? []} cfg={cfg} busy={busy}
-    onOpen={a => go(`asset/${a}`)} onClose={closePos}
+    onOpen={a => go(`asset/${a}`)} onClose={closePos} onPosition={setPosSheet}
     onCloseAll={ps => { queue.current = ps.map(p => ({ venue: p.venue, asset: p.asset })); nextClose(); }} />;
   else if (page === "profile") body = <Profile cfg={cfg} address={wallet.address} email={email} pf={pf} tick={hoodTick} busy={busy}
     onOpenAsset={a => go(`asset/${a}`)} onPositions={t => go(t ? `positions/${t}` : "positions")}
     onSweep={async () => start(await api<Job>("/withdraw", {}))}
     onWithdraw={async v => start(await api<Job>("/withdraw", { venue: v }))}
-    onDeposit={() => setDeposit(true)} onExport={onExport} onLogout={onLogout} />;
+    onDeposit={() => setDeposit(true)} onExport={onExport} onLogout={onLogout} onPosition={setPosSheet} />;
   else body = <Home markets={tradable} equity={pf?.equity ?? null} watch={watch} exchanges={enabled.size}
     onOpen={a => go(`asset/${a}`)} onDeposit={() => setDeposit(true)} />;
 
@@ -177,6 +181,11 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
           <button className={`me ${tab === "profile" ? "on" : ""}`} onClick={() => go("profile")} aria-label="Profile">
             <ProfileAvatar address={wallet.address} size={34} /></button>
         </nav>)}
+      {posSheet && <PositionSheet target={posSheet} positions={pf?.positions ?? []} cfg={cfg} busy={busy}
+        market={tradable.find(m => m.asset === (posSheet.kind === "open" ? posSheet.asset : posSheet.c.asset))}
+        onDismiss={() => setPosSheet(null)} onClosePos={p => closePos(p)}
+        onAsset={a => { setPosSheet(null); go(`asset/${a}`); }}
+        onTrade={(a, side) => { setPosSheet(null); go(`asset/${a}/${side}`); }} />}
       {deposit && <DepositSheet cfg={cfg} address={wallet.address} onClose={() => setDeposit(false)} onFaucet={faucet} />}
       {job && <JobSheet job={job} cfg={cfg} onDismiss={() => setJob(null)} />}
     </div>

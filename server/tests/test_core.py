@@ -327,7 +327,7 @@ def test_history_replay():
     o = lambda i, side, size, px, ro=0, fee=0.0, venue="hyperliquid", asset="BTC": {
         "id": i, "venue": venue, "asset": asset, "side": side, "size": size, "avg_px": px,
         "fee": fee, "builder_fee": 0.0, "reduce_only": ro, "status": "filled", "created_at": float(i)}
-    closed, realized = build([
+    closed, realized, lots = build([
         o(1, "buy", 1, 100, fee=0.1), o(2, "buy", 1, 110, fee=0.1),     # long 2 @ 105
         o(3, "sell", 2, 120, ro=1, fee=0.2),                            # close: +30 gross
         o(4, "sell", 1, 50, asset="ETH"), o(5, "buy", 1, 40, ro=1, asset="ETH"),   # short +10
@@ -339,3 +339,4 @@ def test_history_replay():
     assert abs(btc["pnl"] - (30 - 0.4)) < 1e-9 and abs(realized[3] - 29.8) < 1e-9
     assert eth["side"] == "short" and eth["pnl"] == 10
     assert xrp["pnl"] == 2 and 6 not in realized and len(closed) == 3
+    assert [(l["asset"], l["side"], l["size"], l["entry"]) for l in lots] == [("XRP", "short", 2, 12)]

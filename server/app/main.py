@@ -310,8 +310,8 @@ def activity(user=Depends(auth.current_user)):
 def trade_history(user=Depends(auth.current_user)):
     """Closed positions (realized PnL net of fees) and every order, newest first."""
     orders = db.q("SELECT * FROM orders WHERE user_id=? ORDER BY created_at, id", (user["id"],))
-    closed, realized = history.build(orders)
-    return {"closed": closed[::-1],
+    closed, realized, lots = history.build(orders)
+    return {"closed": closed[::-1], "open": lots,
             "trades": [{**o, "realized_pnl": realized.get(o["id"])} for o in orders[::-1][:300]]}
 
 
