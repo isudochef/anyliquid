@@ -1,39 +1,91 @@
+// Progress for a trade / close / withdrawal: one bottom sheet, one plain status
+// line while it works, a big result when it's done. The step-by-step log is
+// one tap away under "Details".
 import { useEffect, useState } from "react";
-import type { Job } from "../api";
-import { price, usd } from "../format";
+import type { Config, Job } from "../api";
+import { px, signedUsd, usd } from "../format";
+import { AssetAvatar, Ic } from "./Icons";
+import { Button, Spinner } from "./ui";
 
-const ICON = { pending: "○", running: "◌", done: "✓", failed: "✕" } as const;
-
-export function JobSheet({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
+export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDismiss: () => void }) {
+  const [details, setDetails] = useState(false);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, []);
-  const settled = job.status === "done" || job.status === "failed";
+  const p = job.params ?? {}, r = job.result ?? {};
+  const venue = (id?: string) => cfg.venues.find(v => v.id === id)?.name ?? id ?? "";
+  const done = job.status === "done", failed = job.status === "failed";
+  const running = job.steps.find(s => s.status === "running");
+  const asset: string | undefined = p.asset;
+  const sideWord = p.side === "buy" ? "Long" : p.side === "sell" ? "Short" : r.side === "long" ? "Long" : r.side === "short" ? "Short" : "";
+
+  let title = "", sub: React.ReactNode = null;
+  if (job.kind === "trade") {
+    title = done ? `${sideWord} ${asset} opened` : failed ? "Order didn't go through" : `Opening ${sideWord.toLowerCase()} ${asset}`;
+    if (done) sub = <>{usd(r.notional)} at {px(r.avg_px)} · {Math.round(p.leverage)}x on {venue(r.venue ?? p.venue)}</>;
+  } else if (job.kind === "close") {
+    title = done ? `${asset} closed` : failed ? "Couldn't close" : `Closing ${asset}`;
+    if (done) sub = <>{r.size ? `${usd(r.notional ?? r.size * r.avg_px)} at ${px(r.avg_px)}` : ""} on {venue(r.venue ?? p.venue)}</>;
+  } else {
+    title = done ? "Back in your cash" : failed ? "Transfer didn't finish" : "Moving money to cash";
+  }
+  const status = job.status === "action_required" ? "Confirming with your wallet…"
+    : running ? plain(running.label, running.detail) : job.steps.length ? "Finishing up…" : "Finding the best price…";
+
   useEffect(() => {
-    if (job.status !== "done") return;
-    const t = setTimeout(onDismiss, 6000); return () => clearTimeout(t);
-  }, [job.status]);
-  const title = { trade: "Opening position", close: "Closing position", withdraw: "Moving funds to cash" }[job.kind] ?? job.kind;
+    if (!done) return;
+    const t = setTimeout(onDismiss, 8000); return () => clearTimeout(t);
+  }, [done]);
+
   return (
-    <div className="sheet" role="status">
-      <div className="sheet-head">
-        <b>{job.status === "done" ? "Done" : job.status === "failed" ? "Didn't go through" : title}</b>
-        {settled && <button className="x" onClick={onDismiss} aria-label="Dismiss">×</button>}
+    <div className="sheet-backdrop soft" onClick={done || failed ? onDismiss : undefined}>
+      <div className="bsheet job" onClick={e => e.stopPropagation()} role="status">
+        <div className="grabber top" />
+        <div className="job-art">
+          {asset ? <AssetAvatar asset={asset} venues={[]} size={72} /> : <span className="cash-ic lg"><Ic.dollar size={34} /></span>}
+          <span className={`job-badge ${done ? "ok" : failed ? "bad" : ""}`}>
+            {done ? <Ic.check size={20} /> : failed ? <Ic.close size={18} /> : <Spinner size={22} />}</span>
+        </div>
+        <h2 className="job-title">{title}</h2>
+        {done && job.kind === "close" && r.realized_pnl != null &&
+          <div className={`job-big ${r.realized_pnl >= 0 ? "up" : "down"}`}>{signedUsd(r.realized_pnl)}</div>}
+        {sub && <div className="job-sub">{sub}</div>}
+        {!done && !failed && <div className="job-status">{status}</div>}
+        {failed && <div className="job-err">{friendlyError(job.error)}</div>}
+
+        {(done || failed) && <Button kind={done ? "primary" : "secondary"} onClick={onDismiss}>{done ? "Done" : "Close"}</Button>}
+        {job.steps.length > 0 && <button className="link-btn muted details-toggle" onClick={() => setDetails(d => !d)}>
+          {details ? "Hide details" : "Details"} <Ic.updown size={16} /></button>}
+        {details && (
+          <ol className="steps">
+            {job.steps.map(s => (
+              <li key={s.id} className={s.status}>
+                <span className="ic">{s.status === "done" ? <Ic.check size={16} /> : s.status === "failed" ? <Ic.close size={14} />
+                  : s.status === "running" ? <Spinner size={14} /> : <i className="dot" />}</span>
+                <div><div>{s.label}</div>{s.detail && <div className="muted small">{s.detail}</div>}</div>
+              </li>))}
+          </ol>)}
       </div>
-      {!job.steps.length && !settled && <div className="muted small">Finding the best route…</div>}
-      <ol className="steps">
-        {job.steps.map(s => (
-          <li key={s.id} className={s.status}>
-            <span className="ic">{ICON[s.status]}</span>
-            <div><div>{s.label}</div>{s.detail && <div className="muted small">{s.detail}</div>}</div>
-          </li>))}
-      </ol>
-      {job.status === "action_required" && <div className="wallet-ask">Confirming with your wallet…
-        <div className="muted small">{job.action?.requests?.map(r => r.label).join(" · ") ?? job.action?.label}</div></div>}
-      {job.status === "done" && job.kind === "trade" && job.result &&
-        <div className="ok">Filled {usd(job.result.notional)} at {price(job.result.avg_px)} on {job.params.venue}</div>}
-      {job.status === "done" && job.kind === "close" && job.result?.realized_pnl != null &&
-        <div className={job.result.realized_pnl < 0 ? "error" : "ok"}>Realized {usd(job.result.realized_pnl)}</div>}
-      {job.status === "failed" && <div className="error">{job.error}</div>}
     </div>
   );
+}
+
+/** Server step label + detail -> one short line for people. */
+function plain(label: string, detail?: string | null): string {
+  const eta = detail?.match(/~(\d+)s/)?.[1];
+  const wait = eta ? ` · about ${+eta > 90 ? `${Math.round(+eta / 60)} min` : `${eta}s`}` : "";
+  const ex = label.match(/on (Hyperliquid|Lighter|Aster|Pacifica)/)?.[1];
+  if (/^Preparing your account/.test(label)) return `Moving your cash to ${ex}${wait}`;
+  if (/^Enabling trading|^Allow/.test(label)) return `Setting up ${ex ?? "the exchange"} (one time)`;
+  if (/^(Long|Short) /.test(label)) return `Placing your order on ${ex}`;
+  if (/^Close /.test(label)) return `Closing on ${ex}`;
+  return label + wait;
+}
+
+function friendlyError(e: string | null): string {
+  const m = e ?? "";
+  if (/insufficient|not enough|margin/i.test(m)) return "Not enough money on the exchange for this order. Try a smaller size.";
+  if (/region|not available/i.test(m)) return "This exchange isn't available right now. Try another exchange.";
+  if (/rejected|denied|user rejected/i.test(m)) return m.includes("wallet") ? "You cancelled it in your wallet." : m.replace(/^order rejected: /, "The exchange rejected the order: ");
+  if (/restart|lost track/i.test(m)) return "We lost track of this one. Your money is safe; check your positions.";
+  return m || "Something went wrong. Your money is safe.";
 }

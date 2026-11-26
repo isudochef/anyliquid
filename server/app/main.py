@@ -214,6 +214,7 @@ async def portfolio(user=Depends(auth.current_user)):
     transit = cash.in_transit(user["id"])
     venue_equity = sum(s.equity for s in states.values())
     positions = [p.to_dict() for s in states.values() for p in s.positions]
+    _snapshot(user["id"], cash_bal + transit + venue_equity)
     return {"cash": cash_bal, "spendable": max(0.0, cash_bal - cash.reserved(user["id"])),
             "in_transit": transit, "transfers": cash.pending_moves(user["id"]),
             "equity": cash_bal + transit + venue_equity, "venue_equity": venue_equity,
@@ -224,6 +225,33 @@ async def portfolio(user=Depends(auth.current_user)):
             "positions": positions,
             "pending_jobs": [j.to_dict() for j in runner.jobs.values()
                              if j.user["id"] == user["id"] and j.status in ("running", "action_required")]}
+
+
+SNAPSHOT_EVERY_S = 300
+EQUITY_RANGES = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": None}
+
+
+def _snapshot(user_id: int, equity: float) -> None:
+    last = db.one("SELECT MAX(t) AS t FROM equity_snapshots WHERE user_id=?", (user_id,))
+    if not last or not last["t"] or time.time() - last["t"] >= SNAPSHOT_EVERY_S:
+        db.x("INSERT INTO equity_snapshots(user_id, t, equity) VALUES (?,?,?)",
+             (user_id, time.time(), round(equity, 6)))
+
+
+@app.get("/api/equity")
+def equity_history(range: str = "24h", user=Depends(auth.current_user)):
+    """Total account value over time: [[unix_s, equity], ...] oldest first."""
+    if range not in EQUITY_RANGES:
+        raise HTTPException(400, "range must be one of " + ", ".join(EQUITY_RANGES))
+    span = EQUITY_RANGES[range]
+    since = time.time() - span if span else 0
+    rows = db.q("SELECT t, equity FROM equity_snapshots WHERE user_id=? AND t>=? ORDER BY t",
+                (user["id"], since))
+    if span is None and len(rows) > 600:          # thin long histories to ~600 points
+        step = len(rows) // 600 + 1
+        rows = rows[::step] + [rows[-1]]
+    return {"range": range, "points": [[round(r["t"]), r["equity"]] for r in rows],
+            "joined": user["created_at"]}
 
 
 @app.post("/api/quote")

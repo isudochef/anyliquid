@@ -1,7 +1,7 @@
 import "./polyfills";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { PrivyProvider, usePrivy, useWallets } from "@privy-io/react-auth";
+import { PrivyProvider, useLoginWithEmail, usePrivy, useWallets } from "@privy-io/react-auth";
 import {
   useWallets as useSolanaWallets, useSignMessage as useSolanaSignMessage,
   useSignTransaction as useSolanaSignTransaction,
@@ -10,7 +10,8 @@ import { arbitrum, bsc } from "viem/chains";
 import { api, setToken, type Config } from "./api";
 import { b64, devWallet, privyWallet, type SolanaSigner, type Wallet } from "./wallet";
 import App from "./App";
-import { Logo } from "./components/Icons";
+import { LoginScreen, SettingUp } from "./components/Login";
+import { ToastProvider } from "./components/ui";
 import "./styles.css";
 
 async function serverLogin(w: Wallet, email: string | null, privyToken: string | null) {
@@ -21,56 +22,28 @@ async function serverLogin(w: Wallet, email: string | null, privyToken: string |
   setToken(token);
 }
 
-function Shell({ cfg, children }: { cfg: Config; children: React.ReactNode }) {
-  return (
-    <div className="login">
-      <div className="login-card">
-        <div className="brand"><Logo size={36} /> Perps</div>
-        <h1>One balance.<br />Every perp DEX.</h1>
-        <p className="muted">Sign in with email. We set up your accounts on {cfg.venues.map(v => v.name).join(", ")} behind the scenes.</p>
-        {children}
-        {cfg.mode === "paper" && <p className="hint">Paper mode: live prices and order books, simulated money.</p>}
-      </div>
-    </div>
-  );
-}
-
 function DevGate({ cfg }: { cfg: Config }) {
-  const [email, setEmail] = useState(() => { try { return localStorage.getItem("dev:email") || ""; } catch { return ""; } });
   const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const go = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true); setErr(null);
-    try {
-      const w = devWallet(email);
-      await serverLogin(w, email, null);
-      try { localStorage.setItem("dev:email", email); } catch { /* ignore */ }
-      setWallet(w);
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
-  };
+  const [email, setEmail] = useState<string | null>(null);
   if (wallet) return <App cfg={cfg} wallet={wallet} email={email} onLogout={() => { setToken(null); setWallet(null); }} />;
-  return (
-    <Shell cfg={cfg}>
-      <form onSubmit={go} className="login-form">
-        <input type="email" required placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} />
-        <button className="btn primary" disabled={busy}>{busy ? "Signing in…" : "Continue with email"}</button>
-        {err && <div className="error">{err}</div>}
-        <p className="hint">Dev login: no Privy app configured, so a local wallet is created for this email.</p>
-      </form>
-    </Shell>
-  );
+  return <LoginScreen paper={cfg.mode === "paper"} onEmail={async (e) => {
+    const w = devWallet(e);
+    await serverLogin(w, e, null);
+    setEmail(e); setWallet(w);
+    return "done";
+  }} />;
 }
 
 function PrivyGate({ cfg }: { cfg: Config }) {
-  const { ready, authenticated, login, logout, getAccessToken, user, exportWallet } = usePrivy();
+  const { ready, authenticated, logout, getAccessToken, user, exportWallet } = usePrivy();
+  const { sendCode, loginWithCode } = useLoginWithEmail();
   const { wallets } = useWallets();
   const { wallets: solWallets } = useSolanaWallets();
   const { signMessage: solSignMessage } = useSolanaSignMessage();
   const { signTransaction: solSignTransaction } = useSolanaSignTransaction();
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const embedded = wallets.find(w => w.walletClientType === "privy");
   const solEmbedded = solWallets[0];
   useEffect(() => {
@@ -82,7 +55,7 @@ function PrivyGate({ cfg }: { cfg: Config }) {
         setWallet(w);
       } catch (e: any) { setErr(e.message); }
     })();
-  }, [authenticated, embedded?.address]);
+  }, [authenticated, embedded?.address, attempt]);
   // Pacifica accounts are owned by the Solana side of the same login: link it once.
   useEffect(() => {
     if (!wallet || !solEmbedded || wallet.solana) return;
@@ -104,26 +77,20 @@ function PrivyGate({ cfg }: { cfg: Config }) {
   if (wallet) return <App cfg={cfg} wallet={wallet} email={user?.email?.address ?? null}
     onExport={() => exportWallet({ address: wallet.address }).catch(e => alert(e?.message ?? e))}
     onLogout={() => { setToken(null); setWallet(null); logout(); }} />;
-  return (
-    <Shell cfg={cfg}>
-      <button className="btn primary" disabled={!ready || authenticated} onClick={login}>
-        {authenticated ? "Setting up your wallet…" : "Sign in"}
-      </button>
-      {err && <div className="error">{err}</div>}
-    </Shell>
-  );
+  if (!ready || authenticated) return <SettingUp error={err} onRetry={() => { setErr(null); setAttempt(a => a + 1); }} />;
+  return <LoginScreen onEmail={async (email) => { await sendCode({ email }); return "code"; }}
+    onCode={async (code) => { await loginWithCode({ code }); }} />;
 }
 
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
   let cfg: Config;
   try { cfg = await api<Config>("/config"); } catch {
-    root.render(<div className="login"><div className="login-card"><h1>Server unreachable</h1>
-      <p className="muted">Start the API: <code>cd server && .venv/bin/uvicorn app.main:app --port 8000</code></p></div></div>);
+    root.render(<SettingUp error="Can't reach the server. Check your connection and reload." onRetry={() => location.reload()} />);
     return;
   }
   root.render(
-    <StrictMode>
+    <StrictMode><ToastProvider>
       {cfg.privy_app_id ? (
         <PrivyProvider appId={cfg.privy_app_id} config={{
           loginMethods: ["email"],
@@ -135,7 +102,7 @@ async function boot() {
           <PrivyGate cfg={cfg} />
         </PrivyProvider>
       ) : <DevGate cfg={cfg} />}
-    </StrictMode>,
+    </ToastProvider></StrictMode>,
   );
 }
 boot();

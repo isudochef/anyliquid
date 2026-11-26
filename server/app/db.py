@@ -9,6 +9,13 @@ from typing import Any
 from .config import settings
 
 SCHEMA = """
+-- total account value over time, for the profile chart (one row per ~5 min while the app is open)
+CREATE TABLE IF NOT EXISTS equity_snapshots (
+    user_id INTEGER NOT NULL,
+    t REAL NOT NULL,
+    equity REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS equity_snapshots_user_t ON equity_snapshots(user_id, t);
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     address TEXT UNIQUE NOT NULL,          -- embedded-wallet EOA, lowercase

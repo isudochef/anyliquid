@@ -72,7 +72,7 @@ export function Home({ markets, equity, watch, onOpen, onDeposit, exchanges }:
           </svg>
           <div>
             <b>Go long or short</b>
-            <p>Trade crypto, stocks and commodities on {exchanges} exchanges with one balance. We route every order to the cheapest one.</p>
+            <p>Trade crypto, stocks and gold with up to 50x. Every order goes to the exchange with the best price.</p>
           </div>
           <button className="icon-btn x" onClick={() => { setBanner(false); store.set("banner", "off"); }} aria-label="Dismiss"><Ic.close size={20} /></button>
         </div>)}

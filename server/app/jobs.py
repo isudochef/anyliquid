@@ -30,7 +30,7 @@ import traceback
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-from . import cash, rails, router
+from . import cash, history, rails, router
 from .accounts import Accounts
 from .auth import encrypt, new_agent_key
 from .config import settings
@@ -342,8 +342,13 @@ class JobRunner:
         if not fill.ok:
             raise JobFailed(f"close rejected: {fill.error}")
         pnl = (fill.raw or {}).get("realized_pnl")
+        if pnl is None:                     # venue didn't say: replay our fills (net of fees)
+            closed, _ = history.build(db.q("SELECT * FROM orders WHERE user_id=? AND venue=? AND asset=?",
+                                           (user["id"], venue, asset)))
+            pnl = closed[-1]["pnl"] if closed else None
         j.done(s, f"Closed {fill.size:.6g} @ {fill.avg_px:,.6g}")
-        return {"venue": venue, "size": fill.size, "avg_px": fill.avg_px, "realized_pnl": pnl}
+        return {"venue": venue, "size": fill.size, "avg_px": fill.avg_px, "realized_pnl": pnl,
+                "notional": fill.size * fill.avg_px, "side": "long" if side == "sell" else "short"}
 
     # ==== withdraw (sweep free collateral back to cash) ===================
     async def _withdraw(self, j: Job) -> dict:

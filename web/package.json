@@ -16,11 +16,13 @@
     "@solana/kit": "^3.0.3",
     "buffer": "^6.0.3",
     "lightweight-charts": "^4.2.3",
+    "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "viem": "^2.40.0"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.5",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
     "@vitejs/plugin-react": "^5.1.0",

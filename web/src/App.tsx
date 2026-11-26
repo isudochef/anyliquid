@@ -4,11 +4,11 @@ import { b64, type Wallet } from "./wallet";
 import { Home, Search, type Tradable } from "./components/Home";
 import { AssetScreen } from "./components/AssetScreen";
 import { TradeSheet } from "./components/TradeSheet";
-import { Portfolio as PortfolioScreen } from "./components/Portfolio";
-import { Account } from "./components/Account";
+import { DepositSheet, Profile } from "./components/Profile";
 import { JobSheet } from "./components/JobSheet";
 import { PositionsScreen } from "./components/Positions";
 import { Ic } from "./components/Icons";
+import { ProfileAvatar } from "./components/ui";
 
 // Drives a job to completion: polls it and performs wallet actions it asks for.
 function useJobDriver(wallet: Wallet, onSettled: () => void) {
@@ -68,7 +68,7 @@ function useJobDriver(wallet: Wallet, onSettled: () => void) {
   return { job, setJob };
 }
 
-// #/  #/search  #/portfolio  #/account  #/asset/BTC
+// #/  #/search  #/positions[/closed|history]  #/profile  #/asset/BTC
 function useRoute() {
   const read = () => location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   const [route, setRoute] = useState(read);
@@ -134,10 +134,12 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
   const start = (j: Job) => setJob(j);
   const closePos = async (p: { venue: string; asset: string }) => start(await api<Job>("/close", { venue: p.venue, asset: p.asset }));
   const faucet = async () => { await api("/paper/faucet", {}); loadPf(); setHoodTick(t => t + 1); };
+  const [deposit, setDeposit] = useState(false);
 
-  const [page, arg] = route;
+  const [page0, arg] = route;
+  const page = page0 === "portfolio" || page0 === "account" ? "profile" : page0;
   const asset = page === "asset" ? tradable.find(m => m.asset === arg) : null;
-  const tab = ["search", "positions", "portfolio", "account"].includes(page) ? page : "home";
+  const tab = ["search", "positions", "profile"].includes(page) ? page : "home";
 
   let body: React.ReactNode;
   if (page === "asset") {
@@ -149,20 +151,19 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
         onClose={closePos}
         renderTrade={(side, oi, live, close) => (
           <TradeSheet m={asset} side={side} cfg={cfg} available={available} oi={oi} live={live}
-            onJob={start} onClose={close} onDeposit={() => { close(); go("account"); }} />)} />
+            onJob={start} onClose={close} onDeposit={() => { close(); setDeposit(true); }} />)} />
     ) : <div className="screen"><div className="empty">{markets.length ? `${arg} isn't tradable here.` : "Loading…"}</div></div>;
   } else if (page === "search") body = <Search markets={tradable} onOpen={a => go(`asset/${a}`)} />;
-  else if (page === "positions") body = <PositionsScreen positions={pf?.positions ?? []} cfg={cfg} busy={busy}
+  else if (page === "positions") body = <PositionsScreen key={arg ?? "open"} initialTab={arg} positions={pf?.positions ?? []} cfg={cfg} busy={busy}
     onOpen={a => go(`asset/${a}`)} onClose={closePos}
     onCloseAll={ps => { queue.current = ps.map(p => ({ venue: p.venue, asset: p.asset })); nextClose(); }} />;
-  else if (page === "portfolio") body = <PortfolioScreen pf={pf} cfg={cfg} tick={hoodTick} busy={busy}
-    onPositions={() => go("positions")}
+  else if (page === "profile") body = <Profile cfg={cfg} address={wallet.address} email={email} pf={pf} tick={hoodTick} busy={busy}
+    onOpenAsset={a => go(`asset/${a}`)} onPositions={t => go(t ? `positions/${t}` : "positions")}
     onSweep={async () => start(await api<Job>("/withdraw", {}))}
-    onWithdraw={async v => start(await api<Job>("/withdraw", { venue: v }))} />;
-  else if (page === "account") body = <Account cfg={cfg} address={wallet.address} email={email} pf={pf}
-    onFaucet={faucet} onExport={onExport} onLogout={onLogout} />;
+    onWithdraw={async v => start(await api<Job>("/withdraw", { venue: v }))}
+    onDeposit={() => setDeposit(true)} onExport={onExport} onLogout={onLogout} />;
   else body = <Home markets={tradable} equity={pf?.equity ?? null} watch={watch} exchanges={enabled.size}
-    onOpen={a => go(`asset/${a}`)} onDeposit={() => go("account")} />;
+    onOpen={a => go(`asset/${a}`)} onDeposit={() => setDeposit(true)} />;
 
   return (
     <div className="app">
@@ -173,11 +174,11 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
           <button className={tab === "search" ? "on" : ""} onClick={() => go("search")} aria-label="Search"><Ic.search size={28} /></button>
           <button className={tab === "positions" ? "on" : ""} onClick={() => go("positions")} aria-label="Positions">
             <Ic.positions size={28} />{!!pf?.positions.length && <span className="count">{pf.positions.length}</span>}</button>
-          <button className={tab === "portfolio" ? "on" : ""} onClick={() => go("portfolio")} aria-label="Portfolio">
-            <Ic.wallet size={28} /></button>
-          <button className={tab === "account" ? "on" : ""} onClick={() => go("account")} aria-label="Account"><Ic.user size={28} /></button>
+          <button className={`me ${tab === "profile" ? "on" : ""}`} onClick={() => go("profile")} aria-label="Profile">
+            <ProfileAvatar address={wallet.address} size={34} /></button>
         </nav>)}
-      {job && <JobSheet job={job} onDismiss={() => setJob(null)} />}
+      {deposit && <DepositSheet cfg={cfg} address={wallet.address} onClose={() => setDeposit(false)} onFaucet={faucet} />}
+      {job && <JobSheet job={job} cfg={cfg} onDismiss={() => setJob(null)} />}
     </div>
   );
 }

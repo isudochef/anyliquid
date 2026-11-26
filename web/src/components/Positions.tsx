@@ -108,11 +108,11 @@ function TradeRow({ o, venueName, onOpen }: { o: Order; venueName: string; onOpe
 type Sort = "value" | "pnl" | "asset";
 type Tab = "open" | "closed" | "history";
 
-export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onCloseAll }:
-  { positions: Position[]; cfg: Config; busy: boolean; onOpen: (a: string) => void;
+export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onCloseAll, initialTab }:
+  { positions: Position[]; cfg: Config; busy: boolean; onOpen: (a: string) => void; initialTab?: string;
     onClose: (p: Position) => void; onCloseAll: (ps: Position[]) => void }) {
   const [sort, setSort] = useState<Sort>("value");
-  const [tab, setTab] = useState<Tab>("open");
+  const [tab, setTab] = useState<Tab>(initialTab === "closed" || initialTab === "history" ? initialTab : "open");
   const [hist, setHist] = useState<History | null>(null);
   useEffect(() => { if (tab !== "open") api<History>("/history").then(setHist).catch(() => {}); },
     [tab, positions.length]);
