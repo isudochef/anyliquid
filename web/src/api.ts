@@ -2,6 +2,29 @@
 let token: string | null = null;
 export const setToken = (t: string | null) => { token = t; };
 
+// Our session survives reloads so a returning user skips the sign-in round
+// trips. It is a trade-only bearer token (withdrawals still need the wallet);
+// the server expires it after 7 days and any 401 drops it.
+export type Session = { token: string; address: string; email: string | null;
+  solana_address: string | null; exp: number };
+const SESSION_KEY = "session:v1";
+export function loadSession(): Session | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || "null") as Session | null;
+    return s && s.token && s.exp * 1000 > Date.now() + 3600_000 ? s : null;
+  } catch { return null; }
+}
+export function saveSession(s: Session | null) {
+  try { s ? localStorage.setItem(SESSION_KEY, JSON.stringify(s)) : localStorage.removeItem(SESSION_KEY); }
+  catch { /* storage blocked: session lasts until reload */ }
+}
+const tokenExp = (t: string) => {
+  try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp as number; }
+  catch { return 0; }
+};
+export const sessionFor = (t: string, address: string, email: string | null,
+  solana_address: string | null): Session => ({ token: t, address, email, solana_address, exp: tokenExp(t) });
+
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -10,6 +33,10 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && token && !path.startsWith("/auth/")) {
+    token = null; saveSession(null);
+    dispatchEvent(new Event("session-expired"));
+  }
   if (!r.ok) throw new Error(data.detail ? String(data.detail) : `HTTP ${r.status}`);
   return data as T;
 }

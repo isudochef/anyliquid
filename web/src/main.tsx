@@ -1,5 +1,5 @@
 import "./polyfills";
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PrivyProvider, useLoginWithEmail, usePrivy, useWallets } from "@privy-io/react-auth";
 import {
@@ -7,7 +7,7 @@ import {
   useSignTransaction as useSolanaSignTransaction,
 } from "@privy-io/react-auth/solana";
 import { arbitrum, bsc } from "viem/chains";
-import { api, setToken, type Config } from "./api";
+import { api, loadSession, saveSession, sessionFor, setToken, type Config, type Session } from "./api";
 import { b64, devWallet, privyWallet, type SolanaSigner, type Wallet } from "./wallet";
 import App from "./App";
 import { LoginScreen, SettingUp } from "./components/Login";
@@ -17,9 +17,23 @@ import "./styles.css";
 async function serverLogin(w: Wallet, email: string | null, privyToken: string | null) {
   const { message } = await api<{ message: string }>("/auth/nonce", { address: w.address });
   const signature = await w.signMessage(message);
-  const { token } = await api<{ token: string }>("/auth/login",
+  const { token, user } = await api<{ token: string; user: { solana_address?: string | null } }>("/auth/login",
     { address: w.address, signature, email, privy_token: privyToken });
   setToken(token);
+  saveSession(sessionFor(token, w.address, email, user?.solana_address ?? null));
+}
+
+/** A wallet whose address is known now (from the saved session) and whose
+ * signing waits until Privy has loaded the embedded wallet. */
+function deferredWallet(address: `0x${string}`, real: Promise<Wallet>): Wallet {
+  const get = () => Promise.race([real, new Promise<never>((_, no) =>
+    setTimeout(() => no(new Error("Your wallet is still loading. Try again in a moment.")), 20000))]);
+  return {
+    address, kind: "privy",
+    signMessage: async (m) => (await get()).signMessage(m),
+    signTypedData: async (td) => (await get()).signTypedData(td),
+    sendTransaction: async (tx) => (await get()).sendTransaction(tx),
+  };
 }
 
 function DevGate({ cfg }: { cfg: Config }) {
@@ -41,42 +55,84 @@ function PrivyGate({ cfg }: { cfg: Config }) {
   const { wallets: solWallets } = useSolanaWallets();
   const { signMessage: solSignMessage } = useSolanaSignMessage();
   const { signTransaction: solSignTransaction } = useSolanaSignTransaction();
-  const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const embedded = wallets.find(w => w.walletClientType === "privy");
   const solEmbedded = solWallets[0];
+  const [err, setErr] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // Returning user: open the app straight from the saved session; the real
+  // wallet is plugged in behind it once Privy has loaded.
+  const [session, setSession] = useState<Session | null>(() => {
+    const s = loadSession(); if (s) setToken(s.token); return s;
+  });
+  const pending = useRef<{ promise: Promise<Wallet>; resolve: (w: Wallet) => void } | null>(null);
+  if (!pending.current) {
+    let resolve!: (w: Wallet) => void;
+    pending.current = { promise: new Promise<Wallet>(r => { resolve = r; }), resolve };
+  }
+  const [wallet, setWallet] = useState<Wallet | null>(() =>
+    session ? deferredWallet(session.address as `0x${string}`, pending.current!.promise) : null);
+
+  const signOut = () => {
+    setToken(null); saveSession(null); setSession(null); setWallet(null);
+    pending.current = null; logout();
+  };
   useEffect(() => {
-    if (!authenticated || !embedded || wallet) return;
+    const expired = () => { setSession(null); setWallet(null); setAttempt(a => a + 1); };
+    addEventListener("session-expired", expired); return () => removeEventListener("session-expired", expired);
+  }, []);
+  // Privy finished loading: confirm the saved session is still this login.
+  useEffect(() => {
+    if (!ready || !session) return;
+    if (!authenticated) { saveSession(null); setToken(null); setSession(null); setWallet(null); return; }
+    if (embedded && embedded.address.toLowerCase() !== session.address.toLowerCase()) {
+      saveSession(null); setToken(null); setSession(null); setWallet(null);
+    }
+  }, [ready, authenticated, embedded?.address]);
+  // Real signer for the embedded wallet, whichever path got us here.
+  useEffect(() => {
+    if (!authenticated || !embedded) return;
+    let off = false;
     (async () => {
       try {
-        const w = await privyWallet(embedded as any);
-        await serverLogin(w, user?.email?.address ?? null, await getAccessToken());
-        setWallet(w);
-      } catch (e: any) { setErr(e.message); }
+        const real = await privyWallet(embedded as any);
+        if (off) return;
+        pending.current?.resolve(real);
+        if (!session) {
+          await serverLogin(real, user?.email?.address ?? null, await getAccessToken());
+          if (off) return;
+          setSession(loadSession());
+          setWallet(real);
+        }
+      } catch (e: any) { if (!off) setErr(e.message); }
     })();
-  }, [authenticated, embedded?.address, attempt]);
-  // Pacifica accounts are owned by the Solana side of the same login: link it once.
+    return () => { off = true; };
+  }, [authenticated, embedded?.address, attempt, !!session]);
+  // Pacifica accounts are owned by the Solana side of the same login. Link it
+  // with the server once; after that just attach the signer.
   useEffect(() => {
     if (!wallet || !solEmbedded || wallet.solana) return;
+    const solana: SolanaSigner = {
+      address: solEmbedded.address,
+      signMessage: async (m) => (await solSignMessage({ message: m, wallet: solEmbedded })).signature,
+      signTransaction: async (t) =>
+        (await solSignTransaction({ transaction: t, wallet: solEmbedded })).signedTransaction,
+    };
+    if (session?.solana_address === solana.address) { setWallet(w => w && { ...w, solana }); return; }
     (async () => {
-      const solana: SolanaSigner = {
-        address: solEmbedded.address,
-        signMessage: async (m) => (await solSignMessage({ message: m, wallet: solEmbedded })).signature,
-        signTransaction: async (t) =>
-          (await solSignTransaction({ transaction: t, wallet: solEmbedded })).signedTransaction,
-      };
       try {
         const { message } = await api<{ message: string }>("/auth/solana/nonce", {});
         const sig = await solana.signMessage(new TextEncoder().encode(message));
         await api("/auth/solana", { address: solana.address, signature_b64: b64.encode(sig) });
-        setWallet({ ...wallet, solana });
+        const s = loadSession();
+        if (s) { s.solana_address = solana.address; saveSession(s); setSession(s); }
+        setWallet(w => w && { ...w, solana });
       } catch (e: any) { console.warn("Solana wallet link failed", e); }
     })();
   }, [wallet?.address, solEmbedded?.address]);
-  if (wallet) return <App cfg={cfg} wallet={wallet} email={user?.email?.address ?? null}
+
+  if (wallet) return <App cfg={cfg} wallet={wallet} email={user?.email?.address ?? session?.email ?? null}
     onExport={() => exportWallet({ address: wallet.address }).catch(e => alert(e?.message ?? e))}
-    onLogout={() => { setToken(null); setWallet(null); logout(); }} />;
+    onLogout={signOut} />;
   if (!ready || authenticated) return <SettingUp error={err} onRetry={() => { setErr(null); setAttempt(a => a + 1); }} />;
   return <LoginScreen onEmail={async (email) => { await sendCode({ email }); return "code"; }}
     onCode={async (code) => { await loginWithCode({ code }); }} />;
