@@ -149,6 +149,11 @@ class PerplMarket(MarketSource):
     async def _ticker(self) -> dict:
         return (await self.http.get(f"{settings.perpl_api}/v1/market-data/ticker")).raise_for_status().json()["d"]
 
+    async def head_block(self) -> int:
+        """The latest block as Perpl's API sees it (ticker sequence number)."""
+        return int((await self.http.get(f"{settings.perpl_api}/v1/market-data/ticker"))
+                   .raise_for_status().json()["sn"])
+
     async def fetch_funding_rates(self, symbols=None) -> dict:
         now_ms = int(time.time() * 1000)
         d = (await self.http.get(f"{settings.perpl_api}/v1/market-data/funding/"

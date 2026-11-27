@@ -124,17 +124,25 @@ class PerplTrader:
             if size <= 0:
                 return Fill(False, error="order smaller than one Perpl size unit")
             lev = max(100, min(int(round(leverage * 100)), int(m["config"]["initial_margin"])))
-            head = await MONAD.block_number()
+            head = await self.src.head_block()
             self._rq = rq = max(self._rq, int(acc.get("lfr") or 0)) + 1
             spec = {"rq": rq, "mkt": m["id"], "acc": acc["id"], "t": kind, "p": 0, "s": size,
                     "ms": int(min(m.get("order_max_market_slippage_bps") or 100,
                                   settings.max_slippage * 1e4)),
                     "fl": P.FLAG_IOC, "lv": lev,
-                    "lb": head + int(m.get("order_ttl_blocks") or 20)}
+                    # last execution block, counted from Perpl's own view of the
+                    # chain (a public RPC runs a few blocks ahead of it and the
+                    # gateway refuses lb > its head + order_ttl_blocks)
+                    "lb": head + int(m.get("order_ttl_blocks") or 20) * 6 // 10}
             if settings.perpl_builder_id and settings.perpl_builder_fee_per_100k and not reduce_only:
                 spec["bf"] = settings.perpl_builder_fee_per_100k
             body = json.dumps({"d": [spec]}, separators=(",", ":")).encode()
             res = await P.signed(self.http, self.key, "POST", "/v1/trading/orders", body)
+            err = (((res or {}).get("statuses") or [{}])[0].get("error") or "").lower()
+            if "exec block" in err:              # head moved under us: once more, tighter
+                spec["lb"] = await self.src.head_block() + 4
+                body = json.dumps({"d": [spec]}, separators=(",", ":")).encode()
+                res = await P.signed(self.http, self.key, "POST", "/v1/trading/orders", body)
         st = ((res or {}).get("statuses") or [{}])[0] if res else {}
         top = (res or {}).get("status") or {}
         if top.get("code") or st.get("code"):
