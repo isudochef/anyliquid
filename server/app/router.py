@@ -20,9 +20,9 @@ from .accounts import Accounts
 from .config import settings
 from .venues.market_data import walk_book
 from .venues.paper import builder_fee_rate
-from .venues.registry import PREFERENCE, VENUES
+from .venues.registry import PREFERENCE, VENUES, open_to
 
-ONBOARD_ETA_S = {"hyperliquid": 3, "lighter": 15, "pacifica": 3, "aster": 3}
+ONBOARD_ETA_S = {"hyperliquid": 3, "lighter": 15, "pacifica": 3, "aster": 3, "perpl": 3}
 
 
 @dataclass
@@ -68,6 +68,9 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
         return r
     if not acc.tradable(venue):
         r.reason = "paper-only in this build"
+        return r
+    if settings.live and not open_to(venue, user):
+        r.reason = f"{v.name} is being tested with a few accounts first"
         return r
     if settings.live and vm.hip3 and not settings.hip3_live:
         r.reason = "Hyperliquid stock markets turned off (HL_HIP3_LIVE)"

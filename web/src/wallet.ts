@@ -7,7 +7,7 @@ import {
   createPublicClient, createWalletClient, custom, http, type Hex, type WalletClient,
 } from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
-import { arbitrum, bsc, type Chain } from "viem/chains";
+import { arbitrum, bsc, monad, type Chain } from "viem/chains";
 
 export type TypedData = {
   domain: Record<string, unknown>;
@@ -40,9 +40,12 @@ export const b64 = {
 
 export const arbClient = createPublicClient({ chain: arbitrum, transport: http() });
 const bscClient = createPublicClient({ chain: bsc, transport: http() });
+const monadClient = createPublicClient({ chain: monad, transport: http() });
 const CHAINS: Record<number, { chain: Chain; client: typeof arbClient; gas: string }> = {
   [arbitrum.id]: { chain: arbitrum, client: arbClient, gas: "ETH on Arbitrum" },
   [bsc.id]: { chain: bsc, client: bscClient as unknown as typeof arbClient, gas: "BNB on BNB Chain" },
+  // Perpl deposits / withdrawals: the server drips the MON for gas first
+  [monad.id]: { chain: monad, client: monadClient as unknown as typeof arbClient, gas: "MON on Monad" },
 };
 
 export function devWallet(email: string): Wallet {

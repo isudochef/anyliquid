@@ -341,3 +341,32 @@ def test_history_replay():
     assert eth["side"] == "short" and eth["pnl"] == 10
     assert xrp["pnl"] == 2 and 6 not in realized and len(closed) == 3
     assert [(l["asset"], l["side"], l["size"], l["entry"]) for l in lots] == [("XRP", "short", 2, 12)]
+
+
+def test_perpl_scaling_and_liq():
+    from app.venues import perpl_api as P
+    from app.venues.perpl_live import liq_price
+    m = {"config": {"price_decimals": 1, "size_decimals": 5, "initial_margin": 1500,
+                    "maintenance_margin": 2500}, "funding_interval_sec": 1800}
+    assert P.scale_px(m, 616403) == 61640.3 and P.scale_sz(m, 162) == 0.00162
+    assert P.max_leverage(m) == 15 and abs(P.maintenance_fraction(m) - 0.04) < 1e-12
+    assert abs(P.funding_h(m, 50) - 1e-4) < 1e-12          # 50 micros / 30 min
+    # 10x long at 100 with 10% collateral: liquidated where equity = 4% of notional
+    lp = liq_price(1, 100.0, 1.0, 10.0, 0.04)
+    assert abs((10 + (lp - 100)) - 0.04 * lp) < 1e-9 and lp < 100
+    sp = liq_price(2, 100.0, 1.0, 10.0, 0.04)
+    assert abs((10 + (100 - sp)) - 0.04 * sp) < 1e-9 and sp > 100
+
+
+def test_perpl_request_signature():
+    import base64
+    from app.venues import perpl_api as P
+    k, _ = P.PerplKey.new()
+    k.api_key = "tok"
+    h = k.headers("GET", "/v1/trading/fills?count=1")
+    canonical = "\n".join(["143", "GET", "/v1/trading/fills?count=1", h["X-API-Timestamp"],
+                           h["X-API-Nonce"],
+                           "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"])
+    sig = base64.urlsafe_b64decode(h["X-API-Signature"] + "==")
+    k.sk.public_key().verify(sig, canonical.encode())      # raises if wrong
+    assert "=" not in h["X-API-Signature"] and h["X-API-Key"] == "tok"

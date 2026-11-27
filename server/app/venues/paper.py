@@ -22,6 +22,8 @@ def builder_fee_rate(venue: str) -> float:
         return settings.hl_builder_fee_tenths_bp / 1e5
     if venue == "lighter" and settings.lighter_integrator_account:
         return settings.lighter_integrator_fee_bps / 1e4
+    if venue == "perpl" and settings.perpl_builder_id:
+        return settings.perpl_builder_fee_per_100k / 1e5
     return 0.0
 
 

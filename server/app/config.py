@@ -80,6 +80,16 @@ class Settings:
     # user ids while it's being tested; "*" for everyone.
     aster_bsc_users: str = os.environ.get("ASTER_BSC_USERS", "").strip()
     bsc_rpc: str = os.environ.get("BSC_RPC", "https://bsc-dataseed.bnbchain.org")
+    # Perpl (Monad, AUSD collateral). Live trading per user id while it's tested
+    # ("*" = everyone); paper mode lists it for everyone regardless.
+    perpl_live: bool = _b("PERPL_LIVE", True)
+    perpl_users: str = os.environ.get("PERPL_USERS", "").strip()
+    perpl_api: str = os.environ.get("PERPL_API", "https://app.perpl.xyz/api")
+    # Builder code (assigned by Perpl, 1-255) and the fee charged per order in
+    # hundred-thousandths (10 = 1 bp). 0 = no builder fee.
+    perpl_builder_id: int = int(os.environ.get("PERPL_BUILDER_ID", 0))
+    perpl_builder_fee_per_100k: int = int(os.environ.get("PERPL_BUILDER_FEE_PER_100K", 0))
+    monad_rpc: str = os.environ.get("MONAD_RPC", "https://rpc.monad.xyz")
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
     # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
     solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")

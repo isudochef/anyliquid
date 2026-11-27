@@ -45,6 +45,7 @@ class Venue:
     pullable: bool = False           # free collateral can come back to cash in seconds,
                                      # so the router may spend it on other venues
     exit_fee_on_top: float = 0.0     # venue fee debited on top of the amount sent out
+    users: str = ""                  # live mode: only these user ids ("1,7"); "" or "*" = everyone
     notes: tuple = field(default_factory=tuple)
 
 
@@ -54,6 +55,10 @@ _lighter_uda = Rail("lighter_intent", "Lighter deposit address (creates account)
                     180, 0.0, 0.0, 5, False)
 _relay_pacifica = Rail("relay_solana", "Relay → Solana, then Pacifica deposit",
                        20, 0.01, 0.0, 10, True)
+# Relay Arbitrum USDC -> Monad AUSD to the user's wallet (~1 s, $0.03 on $20, quoted
+# 2026-11-27), then the wallet deposits into Perpl's Exchange (msg.sender only).
+# Perpl refuses deposits under 10 AUSD.
+_relay_perpl = Rail("relay_monad", "Relay → Monad, then Perpl deposit", 12, 0.0, 0.0, 10.25, True)
 # measured 2026-11-18: $10.35503 sent, $10.35503 credited (no bridge fee)
 _aster_bridge = Rail("aster_bridge", "Aster deposit contract on Arbitrum",
                      180, 0.0, 0.0, 5, False)
@@ -87,11 +92,25 @@ VENUES: dict[str, Venue] = {
         withdraw_fee=0.51, withdraw_eta_s=300, collateral_haircut=0.0001, live=settings.aster_live,
         notes=("No solver reaches Aster: deposits wait for 3/4 validators (1-5 min)",
                "USDC counted at 99.99% in multi-asset mode")),
+    "perpl": Venue(
+        "perpl", "Perpl", "Monad", "AUSD", 3.45, 0.45, 2580 / 3600,
+        {"first": _relay_perpl, "repeat": _relay_perpl},
+        # exit: wallet withdrawCollateral on Monad -> Relay deposit address -> Arbitrum
+        withdraw_fee=0.05, withdraw_eta_s=20, live=settings.perpl_live, users=settings.perpl_users,
+        notes=("Isolated margin: each position has its own collateral",
+               "Settles in AUSD; Relay swaps your USDC on the way in and out",
+               "Not available in the US or UK")),
 }
 
 # Routing tie-break when costs are equal: Hyperliquid has the widest list and
 # one margin pool across HIP-3 DEXs (brief 3.4 step 1).
-PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3}
+PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3, "perpl": 4}
+
+
+def open_to(venue: str, user: dict) -> bool:
+    """Live venues being tested with a few accounts first (Venue.users)."""
+    ids = VENUES[venue].users
+    return not ids or ids == "*" or str(user["id"]) in {x.strip() for x in ids.split(",")}
 
 
 def rail_for(venue: str, account_exists: bool) -> Rail:

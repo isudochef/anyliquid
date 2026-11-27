@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import ccxt.async_support as ccxt
 
 from .registry import VENUES
+from .sources import sources
 
 log = logging.getLogger("markets")
 REFRESH_S = 15
@@ -23,7 +24,7 @@ BOOK_TTL_S = 1.5
 # Aster lists USDT, USD1, USDC and U perps; we fund it with USDC that counts as
 # collateral for USDT perps in multi-asset mode, so only USDT-settled markets.
 SETTLE_OK = {"hyperliquid": {"USDC"}, "lighter": {"USDC"}, "pacifica": {"USDC"},
-             "aster": {"USDT"}}
+             "aster": {"USDT"}, "perpl": {"AUSD"}}
 
 
 @dataclass
@@ -88,9 +89,10 @@ class MarketHub:
         self.hl_dex_collateral: dict[str, int] = {}
 
     async def start(self) -> None:
+        custom = sources()            # venues ccxt doesn't cover (sources.py)
         for v in self.venues:
-            self.ex[v] = getattr(ccxt, v)({"enableRateLimit": True,
-                                           "options": {"defaultType": "swap"}})
+            self.ex[v] = custom[v]() if v in custom else \
+                getattr(ccxt, v)({"enableRateLimit": True, "options": {"defaultType": "swap"}})
         results = await asyncio.gather(*[e.load_markets() for e in self.ex.values()],
                                        return_exceptions=True)
         for v, r in zip(list(self.ex), results):

@@ -29,6 +29,8 @@ import time
 import ccxt.pro as pro
 import httpx
 
+from .sources import MarketSource
+
 log = logging.getLogger("live")
 
 LEVELS = 12
@@ -115,6 +117,8 @@ class LiveFeed:
 
     # ---- lifecycle -------------------------------------------------------
     def _client(self, venue: str) -> pro.Exchange:
+        if isinstance(self.hub.ex.get(venue), MarketSource):
+            return self.hub.ex[venue]           # same object streams (or polls) its books
         ex = self.ws.get(venue)
         if ex is None:
             ex = getattr(pro, venue)({"enableRateLimit": True})
@@ -164,7 +168,8 @@ class LiveFeed:
                 t.cancel()
         if self._reaper:
             self._reaper.cancel()
-        await asyncio.gather(*[e.close() for e in self.ws.values()], return_exceptions=True)
+        await asyncio.gather(*[e.close() for e in self.ws.values()
+                               if not isinstance(e, MarketSource)], return_exceptions=True)
         await self.http.aclose()
 
     # ---- order books -----------------------------------------------------
@@ -199,6 +204,8 @@ class LiveFeed:
     async def _watch_stats(self, sub: Sub, venue: str, vm) -> None:
         fn = {"hyperliquid": self._hl, "lighter": self._lighter,
               "pacifica": self._pacifica, "aster": self._aster}.get(venue)
+        if fn is None and isinstance(self.hub.ex.get(venue), MarketSource):
+            fn = self.hub.ex[venue].live_stats
         if fn is None:
             return
         while True:
