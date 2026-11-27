@@ -96,14 +96,11 @@ async def usdc_balance(owner: Pubkey) -> float:
 
 async def build_deposit_tx(owner: Pubkey, amount: float) -> tuple[str, str]:
     """Unsigned tx (base64) + blockhash. Fee payer = sponsor if configured."""
-    bh = (await _rpc("getLatestBlockhash", [{"commitment": "finalized"}]))["value"]["blockhash"]
-    payer = fee_payer()
-    msg = Message.new_with_blockhash([deposit_instruction(owner, amount)],
-                                     payer.pubkey() if payer else owner, Hash.from_string(bh))
-    return base64.b64encode(bytes(Transaction.new_unsigned(msg))).decode(), bh
+    return await build_sponsored_tx(owner, [deposit_instruction(owner, amount)])
 
 
-async def finish_and_send(signed_b64: str, owner: Pubkey, blockhash: str) -> str:
+async def finish_and_send(signed_b64: str, owner: Pubkey, blockhash: str,
+                          what: str = "Pacifica deposit") -> str:
     """Add the sponsor's fee-payer signature (if any), check the user's, broadcast."""
     tx = Transaction.from_bytes(base64.b64decode(signed_b64))
     payer = fee_payer()
@@ -119,10 +116,70 @@ async def finish_and_send(signed_b64: str, owner: Pubkey, blockhash: str) -> str
         await asyncio.sleep(1)
         st = (await _rpc("getSignatureStatuses", [[sig]]))["value"][0]
         if st and st.get("err"):
-            raise DepositFailed(f"Pacifica deposit failed on-chain: {st['err']}")
+            raise DepositFailed(f"{what} failed on-chain: {st['err']}")
         if st and st.get("confirmationStatus") in ("confirmed", "finalized"):
             return sig
-    raise DepositFailed("Pacifica deposit not confirmed in 40s")
+    raise DepositFailed(f"{what} not confirmed in 40s")
+
+
+SOL_FLOOR = 0.0025          # covers rent for any account a first deposit / exit may create
+SOL_DRIP = 0.003
+
+
+async def sol_balance(owner: Pubkey) -> float:
+    return (await _rpc("getBalance", [str(owner)]))["value"] / 1e9
+
+
+async def ensure_sol(owner: Pubkey) -> str | None:
+    """One-time top-up from the sponsor so the user's Solana wallet can cover
+    rent if a program creates an account for it (~$0.20, once per user)."""
+    if await sol_balance(owner) >= SOL_FLOOR:
+        return None
+    payer = fee_payer()
+    if not payer:
+        raise DepositFailed("no Solana sponsor configured to pay network fees")
+    from solders.system_program import TransferParams, transfer
+    bh = (await _rpc("getLatestBlockhash", [{"commitment": "finalized"}]))["value"]["blockhash"]
+    ix = transfer(TransferParams(from_pubkey=payer.pubkey(), to_pubkey=owner,
+                                 lamports=int(SOL_DRIP * 1e9)))
+    tx = Transaction.new_signed_with_payer([ix], payer.pubkey(), [payer], Hash.from_string(bh))
+    sig = await _rpc("sendTransaction", [base64.b64encode(bytes(tx)).decode(),
+                                         {"encoding": "base64", "preflightCommitment": "confirmed"}])
+    for _ in range(40):
+        await asyncio.sleep(1)
+        st = (await _rpc("getSignatureStatuses", [[sig]]))["value"][0]
+        if st and st.get("confirmationStatus") in ("confirmed", "finalized"):
+            return sig
+    raise DepositFailed("SOL top-up not confirmed in 40s")
+
+
+def _ix_from_relay(d: dict) -> Instruction:
+    return Instruction(Pubkey.from_string(d["programId"]), bytes.fromhex(d["data"]),
+                       [AccountMeta(Pubkey.from_string(k["pubkey"]), k["isSigner"], k["isWritable"])
+                        for k in d["keys"]])
+
+
+async def build_sponsored_tx(owner: Pubkey, ixs: list[Instruction]) -> tuple[str, str]:
+    """Unsigned legacy tx (base64) + blockhash, fee payer = sponsor if configured."""
+    bh = (await _rpc("getLatestBlockhash", [{"commitment": "finalized"}]))["value"]["blockhash"]
+    payer = fee_payer()
+    msg = Message.new_with_blockhash(ixs, payer.pubkey() if payer else owner, Hash.from_string(bh))
+    return base64.b64encode(bytes(Transaction.new_unsigned(msg))).decode(), bh
+
+
+async def relay_exit_quote(owner: str, evm_user: str, units: int) -> dict:
+    """Relay: USDC in the user's Solana wallet -> USDC in their Arbitrum cash."""
+    from ..config import ARB_USDC, ARBITRUM_CHAIN_ID
+    body = {"user": owner, "recipient": evm_user, "refundTo": owner,
+            "originChainId": 792703809, "destinationChainId": ARBITRUM_CHAIN_ID,
+            "originCurrency": str(USDC_MINT), "destinationCurrency": ARB_USDC,
+            "amount": str(units), "tradeType": "EXACT_INPUT"}
+    headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
+    async with httpx.AsyncClient(timeout=20) as c:
+        d = (await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)).json()
+    if "steps" not in d:
+        raise DepositFailed(f"relay quote Solana -> cash: {d.get('message', d)}")
+    return d
 
 
 def bind_message(agent_pub: str) -> tuple[dict, str]:
@@ -162,6 +219,16 @@ class PacificaTrader:
                 return amt if p.get("side") == "bid" else -amt
         return 0.0
 
+    async def _fills(self, order_id: str) -> tuple[float, float, float] | None:
+        """(qty, vwap, fee) of one order from the account's trade history."""
+        d = await api_get("trades/history", self.owner)
+        rows = [t for t in d.get("data") or [] if str(t.get("order_id")) == str(order_id)]
+        if not rows:
+            return None
+        qty = sum(float(t["amount"]) for t in rows)
+        px = sum(float(t["amount"]) * float(t["price"]) for t in rows) / qty if qty else 0
+        return qty, px, sum(float(t.get("fee") or 0) for t in rows)
+
     async def place(self, asset: str, side: str, qty: float, leverage: float,
                     reduce_only: bool) -> Fill:
         vm = self.hub.market(asset, "pacifica")
@@ -172,21 +239,29 @@ class PacificaTrader:
             before = await self._qty(vm.native)
             o = await self.ex.create_order(vm.symbol, "market", side, amount, None,
                                            {"reduceOnly": True} if reduce_only else {})
-            filled = 0.0
-            for _ in range(10):            # response is just {order_id}: confirm by position
+            oid = str(o.get("id"))
+            fill = None
+            for _ in range(16):            # response is just {order_id}: read the fills back
                 await asyncio.sleep(0.5)
-                filled = abs(await self._qty(vm.native) - before)
-                if filled:
+                fill = await self._fills(oid)
+                if fill:
                     break
+            if fill:
+                q, px, fee = fill
+                return Fill(True, q, px, fee, 0.0, ref=oid, raw=o.get("info"))
+            filled = abs(await self._qty(vm.native) - before)      # fallback: position delta
             px = vm.mark or 0
-            return Fill(filled > 0, filled, px, filled * px * 4e-4, 0.0, ref=str(o.get("id")),
+            return Fill(filled > 0, filled, px, filled * px * 4e-4, 0.0, ref=oid,
                         error=None if filled else "fill not confirmed", raw=o.get("info"))
         except ccxt.BaseError as e:
             msg = str(e)
-            if "Beta access" in msg:
+            if "Beta access" in msg or "beta" in msg.lower():
                 msg = ("Pacifica is invite-only: redeem a beta code at app.pacifica.fi "
                        "with your wallet first")
             return Fill(False, error=msg)
+
+    async def withdraw(self, amount: float) -> None:
+        await self.ex.withdraw("USDC", amount, self.owner)
 
 
 class PacificaDriver(VenueDriver):
@@ -204,7 +279,11 @@ class PacificaDriver(VenueDriver):
         if not user.get("solana_address"):
             return AccountState("pacifica", False, error="no Solana wallet")
         owner = user["solana_address"]
-        acct, pos = await asyncio.gather(api_get("account", owner), api_get("positions", owner))
+        acct, pos, sets = await asyncio.gather(api_get("account", owner), api_get("positions", owner),
+                                               api_get("account/settings", owner))
+        lev = {x.get("symbol"): float(x["leverage"]) for x in (sets.get("data") or {}).get("margin_settings", [])
+               if isinstance(x, dict) and x.get("leverage")} if isinstance(sets.get("data"), dict) else \
+            {x.get("symbol"): float(x["leverage"]) for x in sets.get("data") or [] if x.get("leverage")}
         a = acct.get("data")
         if not acct.get("success") or not a:
             return AccountState("pacifica", False)
@@ -216,10 +295,15 @@ class PacificaDriver(VenueDriver):
             if not amt:
                 continue
             key, vm = by_native.get(p["symbol"], (p["symbol"], None))
+            iso = bool(p.get("isolated"))
             positions.append(Position("pacifica", key, p["symbol"],
                                       amt if p.get("side") == "bid" else -amt,
                                       float(p.get("entry_price") or 0), vm.mark if vm else None,
-                                      None, float(p["liquidation_price"]) if p.get("liquidation_price") else None))
+                                      lev.get(p["symbol"]) or (vm.max_leverage if vm else None),
+                                      float(p["liquidation_price"]) if p.get("liquidation_price") else None,
+                                      margin=float(p["margin"]) if iso and p.get("margin") else None,
+                                      margin_mode="isolated" if iso else "cross",
+                                      funding=float(p["funding"]) if p.get("funding") is not None else None))
         equity = float(a.get("account_equity") or 0) + float(a.get("pending_balance") or 0)
         return AccountState("pacifica", True, equity, float(a.get("available_to_withdraw") or 0),
                             positions)
@@ -261,6 +345,9 @@ class PacificaDriver(VenueDriver):
         if amount < 10:
             raise DepositFailed(f"only ${amount:.2f} arrived on Solana; Pacifica needs $10. "
                                 "It is in your Solana wallet.")
+        drip = await ensure_sol(owner)
+        if drip:
+            ctx.note(sol_drip=drip)
         tx_b64, bh = await build_deposit_tx(owner, amount)
         res = await job.ask({"kind": "sign", "requests": [{
             "id": "pacifica_deposit", "kind": "solana_transaction", "transaction_b64": tx_b64,
@@ -268,3 +355,57 @@ class PacificaDriver(VenueDriver):
         sig = await finish_and_send(res["pacifica_deposit"], owner, bh)
         ctx.note(solana_deposit_sig=sig, deposited=amount)
         await self.wait_credit(user, ctx, timeout_s=180)
+
+    async def withdraw(self, job, user, amount, ctx: FundCtx):
+        """Agent-signed Pacifica withdrawal ($1 fee) to the user's own Solana
+        wallet, then one sponsored Solana transaction into Relay, which pays
+        USDC into their Arbitrum cash."""
+        if not self.onboarded(user):
+            raise DepositFailed("Pacifica account not set up in this app")
+        owner = Pubkey.from_string(self._owner(user))
+        st = await self.state(user)
+        amt = int(min(amount, st.free) * 100) / 100
+        if amt < 2:
+            raise DepositFailed(f"${st.free:,.2f} free on Pacifica: too little to cover its $1 fee")
+        before = await usdc_balance(owner)
+        try:
+            await self.trader(user).withdraw(amt)
+        except ccxt.BaseError as e:
+            raise DepositFailed(f"Pacifica rejected the withdrawal: {e}")
+        ctx.sent(pacifica_withdraw=amt)
+        t0 = time.time()
+        while True:
+            have = await usdc_balance(owner)
+            if have - before >= (amt - 1) * 0.99:
+                break
+            if time.time() - t0 > 300:
+                raise DepositFailed("Pacifica hasn't paid out to your Solana wallet yet; it will "
+                                    "land there")
+            await asyncio.sleep(2)
+        units = int(have * 1e6)
+        ctx.note(solana_usdc=have, pacifica_paid_s=round(time.time() - t0, 1))
+        await ensure_sol(owner)
+        q = await relay_exit_quote(str(owner), user["address"], units)
+        ixs = [_ix_from_relay(i) for s_ in q["steps"] for it in s_["items"]
+               for i in it["data"]["instructions"]]
+        tx_b64, bh = await build_sponsored_tx(owner, ixs)
+        ctx.note(relay_request_id=q["steps"][0].get("requestId"))
+        res = await job.ask({"kind": "sign", "requests": [{
+            "id": "solana_exit", "kind": "solana_transaction", "transaction_b64": tx_b64,
+            "label": f"Move {have:,.2f} USDC from Solana to your cash"}]})
+        sig = await finish_and_send(res["solana_exit"], owner, bh, "Solana transfer to Relay")
+        ctx.note(solana_exit_sig=sig)
+        from .. import cash as _cash
+        rid = q["steps"][0].get("requestId")
+        t1 = time.time()
+        while rid and time.time() - t1 < 300:
+            s_ = await _cash.relay_status(rid)
+            if s_ == "success":
+                break
+            if s_ in ("refund", "failure"):
+                raise DepositFailed("Relay refunded the transfer to your Solana wallet")
+            await asyncio.sleep(1.5)
+        ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])
+        ctx.note(receive=ctx.receive)
+        await self.wait_cash(user, ctx, timeout_s=180)
+        return f"${ctx.receive:,.2f} back in your cash ({time.time() - t0:.0f}s)"

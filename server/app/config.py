@@ -74,6 +74,7 @@ class Settings:
     hip3_live: bool = _b("HL_HIP3_LIVE", True)
     # Pacifica is closed beta: keep live trading off until a beta-enabled wallet is tested.
     pacifica_live: bool = _b("PACIFICA_LIVE", False)
+    pacifica_users: str = os.environ.get("PACIFICA_USERS", "").strip()     # ids or "*" (Venue.users)
     # Aster refuses orders from US server IPs ("Service not available in your region").
     aster_live: bool = _b("ASTER_LIVE", True)
     # Aster exits via BNB Chain + Relay ($0.11 + Relay vs $0.51 direct). Comma-separated

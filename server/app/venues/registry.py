@@ -54,7 +54,7 @@ _relay_lighter = Rail("relay", "Relay → Lighter account", 10, 0.0, 0.0001, 1, 
 _lighter_uda = Rail("lighter_intent", "Lighter deposit address (creates account)",
                     180, 0.0, 0.0, 5, False)
 _relay_pacifica = Rail("relay_solana", "Relay → Solana, then Pacifica deposit",
-                       20, 0.01, 0.0, 10, True)
+                       20, 0.01, 0.0, 10.25, True)      # Pacifica refuses deposits under $10
 # Relay Arbitrum USDC -> Monad AUSD to the user's wallet (~1 s, $0.03 on $20, quoted
 # 2026-11-27), then the wallet deposits into Perpl's Exchange (msg.sender only).
 # Perpl refuses deposits under 10 AUSD.
@@ -82,7 +82,8 @@ VENUES: dict[str, Venue] = {
     "pacifica": Venue(
         "pacifica", "Pacifica", "Solana", "USDC", 4.0, 1.5, 1.0,
         {"first": _relay_pacifica, "repeat": _relay_pacifica},
-        withdraw_fee=1.0, withdraw_eta_s=60, live=settings.pacifica_live,
+        # exit: agent-signed withdraw to the Solana wallet ($1) -> Relay -> Arbitrum (~$0.03)
+        withdraw_fee=1.03, withdraw_eta_s=60, live=settings.pacifica_live, users=settings.pacifica_users,
         notes=("Closed beta: invite code needed; $500k equity cap",
                "Two hops: Relay to your Solana wallet, then Pacifica deposit (fee sponsored)")),
     "aster": Venue(
