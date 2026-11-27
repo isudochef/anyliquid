@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type Config, type History, type Order, type Position } from "../api";
+import { api, type Config, type History, type Position } from "../api";
 import { px, signedUsd, usd } from "../format";
 import { AssetAvatar, Ic } from "./Icons";
 import { ClosedRow, PositionRow, type SheetTarget } from "./PositionSheet";
@@ -42,50 +42,19 @@ export function PositionCard({ p, venueName, onClose, onOpen, busy }:
   );
 }
 
-const when = (t: number) => {
-  const d = new Date(t * 1000), now = new Date();
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  if (d.toDateString() === now.toDateString()) return `Today ${time}`;
-  if (d.toDateString() === new Date(now.getTime() - 864e5).toDateString()) return `Yesterday ${time}`;
-  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
-};
-
-function TradeRow({ o, venueName, onOpen }: { o: Order; venueName: string; onOpen: () => void }) {
-  const ok = o.status === "filled";
-  const verb = o.reduce_only ? "Close" : o.side === "buy" ? "Buy" : "Sell";
-  return (
-    <button className={`trow ${ok ? "" : "failed"}`} onClick={onOpen}>
-      <AssetAvatar asset={o.asset} venues={[o.venue]} size={38} />
-      <div className="prow-main">
-        <div className="arow-name"><b>{verb} {o.asset}</b>
-          {o.reduce_only ? <span className="side-chip close">Close</span>
-            : <span className={`side-chip ${o.side === "buy" ? "long" : "short"}`}>{o.leverage ? `${Math.round(o.leverage)}x ` : ""}{o.side === "buy" ? "Long" : "Short"}</span>}</div>
-        <div className="muted small">{ok ? `${coins(o.size, o.asset)} @ ${px(o.avg_px)}` : (o.error ?? "Rejected").slice(0, 70)}</div>
-        <div className="muted small">{venueName} · {when(o.created_at)}</div>
-      </div>
-      <div className="arow-px">
-        {ok ? <b>{usd(o.notional)}</b> : <b className="muted">Failed</b>}
-        {ok && o.realized_pnl != null && <span className={o.realized_pnl >= 0 ? "up" : "down"}>{signedUsd(o.realized_pnl)}</span>}
-        {ok && <span className="muted small">fee {usd(o.fee + (o.builder_fee || 0), 3)}</span>}
-      </div>
-    </button>
-  );
-}
-
 type Sort = "value" | "pnl" | "asset";
-type Tab = "open" | "closed" | "history";
+type Tab = "open" | "closed";
 
 export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onCloseAll, initialTab, onPosition }:
   { positions: Position[]; cfg: Config; busy: boolean; onOpen: (a: string) => void; initialTab?: string;
     onPosition: (t: SheetTarget) => void;
     onClose: (p: Position) => void; onCloseAll: (ps: Position[]) => void }) {
   const [sort, setSort] = useState<Sort>("value");
-  const [tab, setTab] = useState<Tab>(initialTab === "closed" || initialTab === "history" ? initialTab : "open");
+  const [tab, setTab] = useState<Tab>(initialTab === "closed" || initialTab === "history" ? "closed" : "open");
   const [hist, setHist] = useState<History | null>(null);
   useEffect(() => { if (tab !== "open") api<History>("/history").then(setHist).catch(() => {}); },
     [tab, positions.length]);
   const [confirm, setConfirm] = useState(false);
-  const name = (v: string) => cfg.venues.find(x => x.id === v)?.name ?? v;
   const rows = useMemo(() => [...positions].sort((a, b) =>
     sort === "pnl" ? b.upnl - a.upnl : sort === "asset" ? a.asset.localeCompare(b.asset) : b.notional - a.notional),
   [positions, sort]);
@@ -98,12 +67,11 @@ export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onClose
       <header className="page-head"><h1>Positions</h1>
         {tab === "open" && positions.length > 0 && <button className="pill-btn danger" disabled={busy} onClick={() => setConfirm(true)}>Close all</button>}</header>
       <div className="tabs3 sub">
-        {(["open", "closed", "history"] as Tab[]).map(k => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
-          {{ open: `Open${positions.length ? ` ${positions.length}` : ""}`, closed: "Closed", history: "History" }[k]}</button>)}
+        {(["open", "closed"] as Tab[]).map(k => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+          {{ open: `Open${positions.length ? ` ${positions.length}` : ""}`, closed: "Closed" }[k]}</button>)}
       </div>
 
       {tab === "closed" ? <ClosedTab h={hist} onPosition={onPosition} />
-      : tab === "history" ? <HistoryTab h={hist} name={name} onOpen={onOpen} />
       : positions.length > 0 ? <>
         <div className="pos-hero">
           <div className="muted">Unrealized PnL</div>
@@ -160,13 +128,4 @@ function ClosedTab({ h, onPosition }: { h: History | null; onPosition: (t: Sheet
     <div className="sortbar"><span className="muted">After fees · funding not included</span></div>
     {h.closed.map(c => <ClosedRow key={`${c.venue}${c.asset}${c.closed_at}`} c={c} onOpen={() => onPosition({ kind: "closed", c })} />)}
   </>;
-}
-
-function HistoryTab({ h, name, onOpen }: { h: History | null; name: (v: string) => string; onOpen: (a: string) => void }) {
-  if (!h) return <div className="empty">Loading…</div>;
-  if (!h.trades.length) return <div className="empty big-empty"><Ic.history size={40} className="muted" />
-    <div>No trades yet</div><div className="muted small">Every order you place shows up here.</div></div>;
-  return <div className="tlist">
-    {h.trades.map(o => <TradeRow key={o.id} o={o} venueName={name(o.venue)} onOpen={() => onOpen(o.asset)} />)}
-  </div>;
 }

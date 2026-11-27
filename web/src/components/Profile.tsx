@@ -37,7 +37,7 @@ export function Profile({ cfg, address, email, pf, tick, busy, onOpenAsset, onPo
   return (
     <div className="screen profile">
       <div className="profile-top">
-        <IconButton label="History" onClick={() => onPositions("history")}><Ic.history size={24} /></IconButton>
+        <IconButton label="History" onClick={() => onPositions("closed")}><Ic.history size={24} /></IconButton>
         <IconButton label="Settings" onClick={() => setSheet("settings")}><Ic.gear size={24} /></IconButton>
       </div>
       <ProfileAvatar address={address} size={92} />

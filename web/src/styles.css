@@ -288,12 +288,6 @@ td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap
 
 /* closed positions / trade history */
 .side-chip.close { background: var(--surface-2); color: var(--muted); }
-.tlist { display: grid; margin-top: 6px; }
-.trow { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); text-align: left; width: 100%; }
-.trow .prow-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.trow .prow-main .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trow .arow-px { display: grid; justify-items: end; gap: 2px; }
-.trow.failed { opacity: .6; }
 
 /* ==== design system (Fomo-style) ============================================ */
 /* buttons */
