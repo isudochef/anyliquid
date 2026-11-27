@@ -23,6 +23,8 @@ import asyncio
 import base64
 import hashlib
 import struct
+import logging
+import math
 import time
 
 import base58
@@ -42,6 +44,7 @@ from ..db import db
 from .base import AccountState, Fill, Position
 from .driver import DepositFailed, FundCtx, VenueDriver
 
+log = logging.getLogger("pacifica")
 API = "https://api.pacifica.fi/api/v1"
 PROGRAM_ID = Pubkey.from_string("PCFA5iYgmqK6MqPhWNKg7Yv7auX7VZ4Cx7T1eJyrAMH")
 CENTRAL_STATE = Pubkey.from_string("9Gdmhq4Gv1LnNMp7aiS1HSVd7pNnXNMsbuXALCQRmGjY")
@@ -82,7 +85,13 @@ async def _rpc(method: str, params: list):
                                                     "method": method, "params": params})
     d = r.json()
     if "error" in d:
-        raise DepositFailed(f"solana {method}: {d['error'].get('message', d['error'])}")
+        e = d["error"]
+        data = e.get("data") or {}
+        why = data.get("err") if isinstance(data, dict) else None
+        logs = [l for l in (data.get("logs") or []) if "rror" in l or "failed" in l] if isinstance(data, dict) else []
+        log.warning("solana %s failed: %s %s %s", method, e.get("message"), why, logs[-3:])
+        raise DepositFailed(f"solana {method}: {e.get('message', e)}"
+                            + (f" ({why})" if why else "") + (f" {logs[-1]}" if logs else ""))
     return d["result"]
 
 
@@ -333,21 +342,35 @@ class PacificaDriver(VenueDriver):
 
     async def deposit(self, job, user, q, ctx: FundCtx):
         owner = Pubkey.from_string(self._owner(user))
-        before = await usdc_balance(owner)
-        body = await self.relay_deposit(job, user, q, ctx, recipient=str(owner))
-        delivered = float(body["details"]["currencyOut"]["amountFormatted"])
-        for _ in range(30):                       # USDC visible in the Solana wallet
-            have = await usdc_balance(owner) - before
-            if have >= delivered * 0.99:
-                break
-            await asyncio.sleep(2)
-        amount = min(delivered, max(have, 0))
+        need = float(q.get("receive") or q["deposit"])
+        held = await usdc_balance(owner)
+        if held >= max(10.0, need * 0.99):
+            # USDC already sitting in the Solana wallet (an earlier attempt that
+            # stopped after Relay): deposit that instead of moving more cash
+            from .. import cash as _cash
+            _cash.release(ctx.reservation_id)
+            ctx.reservation_id = None
+            ctx.note(reused_solana_usdc=held)
+            have = held
+        else:
+            body = await self.relay_deposit(job, user, q, ctx, recipient=str(owner))
+            delivered = float(body["details"]["currencyOut"]["amountFormatted"])
+            for _ in range(30):                   # USDC visible in the Solana wallet
+                have = await usdc_balance(owner)
+                if have - held >= delivered * 0.98:   # Relay may keep a little for the token account
+                    break
+                await asyncio.sleep(2)
+        amount = math.floor(have * 1e6) / 1e6        # everything in the wallet, never more
         if amount < 10:
-            raise DepositFailed(f"only ${amount:.2f} arrived on Solana; Pacifica needs $10. "
+            raise DepositFailed(f"only ${amount:.2f} is on Solana; Pacifica needs $10. "
                                 "It is in your Solana wallet.")
-        drip = await ensure_sol(owner)
-        if drip:
-            ctx.note(sol_drip=drip)
+        try:
+            drip = await ensure_sol(owner)       # precaution only: the sponsor pays the fee
+            if drip:
+                ctx.note(sol_drip=drip)
+        except Exception as e:
+            log.warning("SOL top-up skipped: %s", e)
+            ctx.note(sol_drip_error=str(e)[:200])
         tx_b64, bh = await build_deposit_tx(owner, amount)
         res = await job.ask({"kind": "sign", "requests": [{
             "id": "pacifica_deposit", "kind": "solana_transaction", "transaction_b64": tx_b64,
@@ -384,7 +407,10 @@ class PacificaDriver(VenueDriver):
             await asyncio.sleep(2)
         units = int(have * 1e6)
         ctx.note(solana_usdc=have, pacifica_paid_s=round(time.time() - t0, 1))
-        await ensure_sol(owner)
+        try:
+            await ensure_sol(owner)              # precaution only: the sponsor pays the fee
+        except Exception as e:
+            log.warning("SOL top-up skipped: %s", e)
         q = await relay_exit_quote(str(owner), user["address"], units)
         ixs = [_ix_from_relay(i) for s_ in q["steps"] for it in s_["items"]
                for i in it["data"]["instructions"]]
