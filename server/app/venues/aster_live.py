@@ -296,12 +296,16 @@ class AsterDriver(VenueDriver):
         if not self.onboarded(user):
             raise DepositFailed("Aster account not set up in this app")
         t = self.trader(user)
-        via_bsc = self._bsc_exit(user)
-        chain_id, chain_name = (bsc.BSC_CHAIN_ID, "BSC") if via_bsc else (ARBITRUM_CHAIN_ID, "Arbitrum")
         info = await t.v3("v3/aster/user-withdraw-info", method="POST")    # read-only: agent ok
-        chain = (((info.get("balances") or {}).get("USDC") or {}).get("chainBalances") or {}) \
-            .get(str(chain_id)) or {}
-        max_amt = float(chain.get("perpMaxWithdrawAmount") or 0)
+        chains = ((info.get("balances") or {}).get("USDC") or {}).get("chainBalances") or {}
+        limit = lambda cid: float((chains.get(str(cid)) or {}).get("perpMaxWithdrawAmount") or 0)
+        # Aster lets money leave by a chain only up to what came in by it. BNB
+        # Chain is cheaper ($0.11 vs $0.51) but use it only when it can take the
+        # whole amount; otherwise everything goes out via Arbitrum in one go.
+        via_bsc = self._bsc_exit(user) and limit(bsc.BSC_CHAIN_ID) >= amount * 0.99
+        chain_id, chain_name = (bsc.BSC_CHAIN_ID, "BSC") if via_bsc else (ARBITRUM_CHAIN_ID, "Arbitrum")
+        chain = chains.get(str(chain_id)) or {}
+        max_amt = limit(chain_id)
         fee = str(chain.get("withdrawFee") or "")
         if not fee or max_amt <= 0:
             raise DepositFailed(f"Aster reports no USDC withdrawable to {chain_name}")
@@ -349,10 +353,12 @@ class AsterDriver(VenueDriver):
         ctx.receive = float(amt_s) - float(fee)            # conservative: fee out of amount
         ctx.note(receive=ctx.receive, aster_fee=fee, aster_amount=amt_s)
         ctx.sent(aster_withdraw_id=r.get("withdrawId"), route="bsc" if via_bsc else "arbitrum")
+        left = amount - float(amt_s)
+        note = f"; ${left:,.2f} is still on Aster (its withdrawal limit)" if left > 0.5 else ""
         if via_bsc:
-            return await self._bsc_to_cash(job, user, ctx, bsc_before)
+            return await self._bsc_to_cash(job, user, ctx, bsc_before) + note
         await self.wait_cash(user, ctx, timeout_s=600)
-        return f"${ctx.receive:,.2f} back in your cash"
+        return f"${ctx.receive:,.2f} back in your cash{note}"
 
     @staticmethod
     def _bsc_exit(user) -> bool:
