@@ -270,15 +270,15 @@ class Relayer:
     async def eth_balance(self) -> float:
         return int(await rpc("eth_getBalance", [self.address, "latest"]), 16) / 1e18
 
-    async def send(self, to: str, data: str, on_hash=None) -> dict:
+    async def send(self, to: str, data: str, on_hash=None, value: int = 0) -> dict:
         to = to_checksum_address(to)
         async with self.lock:
-            call = {"from": self.address, "to": to, "data": data}
+            call = {"from": self.address, "to": to, "data": data, "value": hex(value)}
             gas = int(int(await rpc("eth_estimateGas", [call]), 16) * 1.25)   # reverts surface here
             base = int((await rpc("eth_getBlockByNumber", ["latest", False]))["baseFeePerGas"], 16)
             nonce = int(await rpc("eth_getTransactionCount", [self.address, "pending"]), 16)
             tx = {"chainId": ARBITRUM_CHAIN_ID, "type": 2, "nonce": nonce, "to": to, "data": data,
-                  "value": 0, "gas": gas, "maxFeePerGas": base * 2, "maxPriorityFeePerGas": 0}
+                  "value": value, "gas": gas, "maxFeePerGas": base * 2, "maxPriorityFeePerGas": 0}
             signed = self.acct.sign_transaction(tx)
             h = "0x" + signed.hash.hex().removeprefix("0x")
             if on_hash:

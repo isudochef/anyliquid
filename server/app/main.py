@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, candles, cash, gasless, history, logos, rails, router
+from . import auth, candles, cash, gasless, history, logos, rails, refill, router
 from .accounts import Accounts
 from .config import settings
 from .db import db
@@ -39,9 +39,12 @@ async def lifespan(_app):
     await hub.start()
     reconciler.start(runner.active_ids)
     gas_oracle = asyncio.create_task(gasless.run_gas_oracle()) if gasless.enabled() else None
+    refiller = asyncio.create_task(refill.run()) if refill.enabled() else None
     yield
     if gas_oracle:
         gas_oracle.cancel()
+    if refiller:
+        refiller.cancel()
     await feed.close()
     await hub.close()
 
@@ -191,6 +194,14 @@ async def price_history(asset: str, interval: str = "15m", range: str = "1D"):
         raise HTTPException(400, str(e))
     except RuntimeError as e:
         raise HTTPException(502, str(e))
+
+
+@app.get("/api/ops/gas")
+def ops_gas():
+    """Gas wallets: balances, last refills, and whether the relayer needs a top-up."""
+    r = gasless.relayer() if settings.relayer_key else None
+    return {"relayer": r.address if r else None, "solana_sponsor": refill._sponsor(),
+            "eth_low_below": refill.ETH_LOW, **refill.status}
 
 
 @app.get("/api/markets")
