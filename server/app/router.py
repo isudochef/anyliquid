@@ -128,7 +128,15 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     r.shortfall = max(0.0, r.margin_needed - free)
     va_exists = state.exists or acc.onboarded(user, venue)
     rail_fee = 0.0
-    if r.shortfall > 0:
+    parked = await acc.driver(venue).parked(user) if settings.live and r.shortfall > 0 else 0.0
+    if r.shortfall > 0 and parked >= max(rails.rail_for(venue, va_exists).min_usd - 0.3, r.shortfall):
+        # the venue's deposit takes it from where it's parked: no cash moves
+        r.rail = {"rail": "parked", "label": f"Your wallet → {v.name}", "eta_s": 15, "send": 0.0,
+                  "receive": parked, "fee": 0.0, "activation_fee": 0.0, "source": "wallet",
+                  "network_fee": 0.0, "deposit": 0.0}
+        r.eta_s += 15
+        r.tags.append("uses-parked")
+    elif r.shortfall > 0:
         q = await rails.quote(venue, r.shortfall, va_exists)
         r.rail = q.to_dict()
         rail_fee = q.fee

@@ -340,6 +340,14 @@ class PacificaDriver(VenueDriver):
                                 agent_key_enc=encrypt(base58.b58encode(bytes(agent)).decode()))
         self._traders.pop(user["id"], None)
 
+    async def parked(self, user) -> float:
+        if not user.get("solana_address"):
+            return 0.0
+        try:
+            return await usdc_balance(Pubkey.from_string(self._owner(user)))
+        except Exception:
+            return 0.0
+
     async def deposit(self, job, user, q, ctx: FundCtx):
         owner = Pubkey.from_string(self._owner(user))
         need = float(q.get("receive") or q["deposit"])

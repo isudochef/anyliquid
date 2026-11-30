@@ -80,6 +80,12 @@ class VenueDriver:
     def _make_trader(self, user: dict):
         raise NotImplementedError
 
+    async def parked(self, user: dict) -> float:
+        """USDC already one hop from this venue (e.g. in the user's Solana
+        wallet after a Pacifica deposit stopped halfway). deposit() uses it
+        before moving new cash, so the router counts it as funding."""
+        return 0.0
+
     async def withdraw(self, job, user: dict, amount: float, ctx: FundCtx) -> str:
         raise DepositFailed(f"withdrawing from {self.id} in-app is not built yet; "
                             "use the venue's own app")

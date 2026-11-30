@@ -241,7 +241,8 @@ class JobRunner:
         move_id = cash.open_move(user["id"], "cash", venue, q["send"], q["fee"], q["rail"], j.id,
                                  receive=q["receive"], equity_before=before.equity)
         ctx = FundCtx(move_id, res_id, q["receive"], before.equity)
-        j.start(s, f"Moving ${q['send']:,.2f} via {q['label']}")
+        j.start(s, f"Moving ${q['send']:,.2f} via {q['label']}" if q["send"] > 0 else
+                f"Using ${q['receive']:,.2f} already in your wallet")
         try:
             if not settings.live:
                 self.acc.paper.debit(user["id"], "cash", q["send"])
