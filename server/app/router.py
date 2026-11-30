@@ -22,7 +22,8 @@ from .venues.market_data import walk_book
 from .venues.paper import builder_fee_rate
 from .venues.registry import PREFERENCE, VENUES, open_to
 
-ONBOARD_ETA_S = {"hyperliquid": 3, "lighter": 15, "pacifica": 3, "aster": 3, "perpl": 3}
+ONBOARD_ETA_S = {"hyperliquid": 3, "lighter": 15, "pacifica": 3, "aster": 3, "perpl": 3,
+                 "arcus": 20}                       # + an invite code the first time
 
 
 @dataclass
@@ -71,6 +72,9 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
         return r
     if settings.live and not open_to(venue, user):
         r.reason = f"{v.name} is being tested with a few accounts first"
+        return r
+    if venue in PRICE_CHECKED and _off_price(acc, asset, venue, vm.mark):
+        r.reason = "price doesn't match other exchanges (different instrument?)"
         return r
     if settings.live and vm.hip3 and not settings.hip3_live:
         r.reason = "Hyperliquid stock markets turned off (HL_HIP3_LIVE)"
@@ -145,6 +149,8 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     r.needs_onboarding = not acc.onboarded(user, venue)
     if r.needs_onboarding:
         r.eta_s += ONBOARD_ETA_S.get(venue, 5)
+        if settings.live and venue == "arcus" and acc.driver("arcus").access.get(user["id"]) is False:
+            r.tags.append("invite-code")     # shown, but only picked when chosen or the only one
     r.eta_s += 1   # order round trip
     r.total_cost = r.fee + r.builder_fee + rail_fee
     r.slippage_cost = slip_cost
@@ -162,6 +168,21 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
         r.tags.append("instant")
     r.feasible = r.reason is None
     return r
+
+
+# Venues whose tickers are matched to other venues' assets by name only: a
+# market priced far from the rest is a different instrument (or a broken feed).
+PRICE_CHECKED = {"arcus"}
+PRICE_TOLERANCE = 0.2
+
+
+def _off_price(acc: Accounts, asset: str, venue: str, mark: float) -> bool:
+    a = acc.hub.asset(asset)
+    others = sorted(m.mark for v, m in (a.markets.items() if a else ()) if v != venue and m.mark)
+    if not others:
+        return False
+    ref = others[len(others) // 2]
+    return abs(mark / ref - 1) > PRICE_TOLERANCE
 
 
 PULL_MARGIN = 0.01      # leave cents on the source venue; round pulls up a little
@@ -209,7 +230,7 @@ async def quote(acc: Accounts, user: dict, asset: str, side: str, margin: float,
             r.score += r.price_diff
             if r.price_diff < 1e-9:
                 r.tags.append("best-price")
-    routes = sorted(routes, key=lambda r: (not r.feasible, r.score))
+    routes = sorted(routes, key=lambda r: (not r.feasible, "invite-code" in r.tags, r.score))
     best = routes[0] if routes and routes[0].feasible else None
     if best:
         best.tags.append("best")

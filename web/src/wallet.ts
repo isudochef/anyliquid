@@ -4,10 +4,17 @@
 //  - Dev wallet: a local key per email in localStorage. Paper mode only; it lets
 //    the whole flow run without a Privy app.
 import {
-  createPublicClient, createWalletClient, custom, http, type Hex, type WalletClient,
+  createPublicClient, createWalletClient, custom, defineChain, http, type Hex, type WalletClient,
 } from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { arbitrum, bsc, monad, type Chain } from "viem/chains";
+
+// Arcus withdrawals land USDG here; the server drips the ETH for the one transfer out
+export const robinhood = defineChain({
+  id: 4663, name: "Robinhood Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.mainnet.chain.robinhood.com"] } },
+  blockExplorers: { default: { name: "Blockscout", url: "https://robinhoodchain.blockscout.com" } },
+});
 
 export type TypedData = {
   domain: Record<string, unknown>;
@@ -41,11 +48,13 @@ export const b64 = {
 export const arbClient = createPublicClient({ chain: arbitrum, transport: http() });
 const bscClient = createPublicClient({ chain: bsc, transport: http() });
 const monadClient = createPublicClient({ chain: monad, transport: http() });
+const robinhoodClient = createPublicClient({ chain: robinhood, transport: http() });
 const CHAINS: Record<number, { chain: Chain; client: typeof arbClient; gas: string }> = {
   [arbitrum.id]: { chain: arbitrum, client: arbClient, gas: "ETH on Arbitrum" },
   [bsc.id]: { chain: bsc, client: bscClient as unknown as typeof arbClient, gas: "BNB on BNB Chain" },
   // Perpl deposits / withdrawals: the server drips the MON for gas first
   [monad.id]: { chain: monad, client: monadClient as unknown as typeof arbClient, gas: "MON on Monad" },
+  [robinhood.id]: { chain: robinhood, client: robinhoodClient as unknown as typeof arbClient, gas: "ETH on Robinhood Chain" },
 };
 
 export function devWallet(email: string): Wallet {

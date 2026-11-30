@@ -1,5 +1,6 @@
 """Any EVM chain other than Arbitrum (our cash hub) that a venue needs the
-user's wallet to act on: BNB Chain (Aster exit), Monad (Perpl).
+user's wallet to act on: BNB Chain (Aster exit), Monad (Perpl), Robinhood
+Chain (Arcus exit).
 
 What every such chain needs is the same:
   - read a token balance and the native gas balance of the user's wallet
@@ -31,6 +32,7 @@ class EvmChain:
     gas_symbol: str
     gas_floor: float          # below this the wallet can't pay for the next tx
     drip: float               # what the relayer sends when it tops up
+    transfer_gas: int | None = 21000   # None: estimate (Orbit chains refuse a bare 21000)
 
     async def call(self, method: str, params: list, c: httpx.AsyncClient | None = None):
         own = c is None
@@ -81,9 +83,15 @@ class EvmChain:
         async with httpx.AsyncClient(timeout=15) as c:
             nonce = int(await self.call("eth_getTransactionCount", [acct.address, "pending"], c), 16)
             gp = int(await self.call("eth_gasPrice", [], c), 16)
+            value = int(max(self.drip, floor) * 1e18)
+            gas = self.transfer_gas
+            if gas is None:
+                est = await self.call("eth_estimateGas", [{"from": acct.address, "to": address,
+                                                           "value": hex(value)}], c)
+                gas, gp = int(int(est, 16) * 1.3), int(gp * 1.2)    # base fee can rise a block later
             raw = acct.sign_transaction({
-                "to": to_checksum_address(address), "value": int(max(self.drip, floor) * 1e18),
-                "gas": 21000, "gasPrice": gp, "nonce": nonce,
+                "to": to_checksum_address(address), "value": value,
+                "gas": gas, "gasPrice": gp, "nonce": nonce,
                 "chainId": self.chain_id}).raw_transaction.hex()
             h = await self.call("eth_sendRawTransaction", ["0x" + raw.removeprefix("0x")], c)
         await self.wait_receipt(h)
@@ -123,3 +131,7 @@ BSC = EvmChain(56, "BNB Chain", settings.bsc_rpc, "BNB",
 MONAD = EvmChain(143, "Monad", settings.monad_rpc, "MON",
                  gas_floor=0.05,        # approve + deposit ~0.03 MON at ~100 gwei (MON ~ $0.01)
                  drip=0.2)              # ~0.2 cents
+ROBINHOOD = EvmChain(4663, "Robinhood Chain", settings.robinhood_rpc, "ETH",
+                     gas_floor=0.000005,    # a USDG transfer ~0.000002 ETH at 0.02 gwei
+                     drip=0.00002,          # ~6 cents; several withdrawals
+                     transfer_gas=None)

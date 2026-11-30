@@ -36,4 +36,5 @@ export const apr = (h: number | null | undefined) =>
 export const VENUE_COLORS: Record<string, string> = {
   hyperliquid: "var(--v-hl)", lighter: "var(--v-lighter)",
   pacifica: "var(--v-pacifica)", aster: "var(--v-aster)", perpl: "var(--v-perpl)",
+  arcus: "var(--v-arcus)",
 };

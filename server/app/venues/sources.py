@@ -59,5 +59,6 @@ class MarketSource:
 
 
 def sources() -> dict[str, type[MarketSource]]:
+    from .arcus_api import ArcusMarket
     from .perpl_api import PerplMarket
-    return {"perpl": PerplMarket}
+    return {"perpl": PerplMarket, "arcus": ArcusMarket}

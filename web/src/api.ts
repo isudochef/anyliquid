@@ -74,7 +74,9 @@ export type Quote = { asset: string; side: string; margin: number; leverage: num
   best: string | null; routes: Route[] };
 export type Step = { id: string; label: string; status: "pending" | "running" | "done" | "failed";
   detail: string | null; eta_s: number | null; started_at: number | null };
-export type Action = { kind: "sign" | "transactions"; label?: string;
+export type Action = { kind: "sign" | "transactions" | "input"; label?: string;
+  // input: the user types something (an exchange's invite code); answered from JobSheet
+  id?: string; message?: string; placeholder?: string; error?: string | null;
   requests?: { id: string; kind: "typed_data" | "message" | "solana_message" | "solana_transaction";
     label: string; typed_data?: any; message?: string; message_b64?: string; transaction_b64?: string }[];
   transactions?: { chainId: number; to: string; data: string; value: string; label?: string }[] };

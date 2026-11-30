@@ -32,7 +32,7 @@ function useJobDriver(wallet: Wallet, onSettled: () => void) {
       }
       if (stop) return;
       setJob(j);
-      if (j.status === "action_required" && j.action) {
+      if (j.status === "action_required" && j.action && j.action.kind !== "input") {
         const key = j.id + JSON.stringify(j.action);
         if (!handled.current.has(key)) {
           handled.current.add(key);

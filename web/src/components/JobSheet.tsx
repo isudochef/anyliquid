@@ -2,7 +2,7 @@
 // line while it works, a big result when it's done. The step-by-step log is
 // one tap away under "Details".
 import { useEffect, useState } from "react";
-import type { Config, Job } from "../api";
+import { api, type Action, type Config, type Job } from "../api";
 import { px, signedUsd, usd } from "../format";
 import { AssetAvatar, Ic } from "./Icons";
 import { Button, Spinner } from "./ui";
@@ -28,6 +28,7 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
   } else {
     title = done ? "Back in your cash" : failed ? "Transfer didn't finish" : "Moving money to cash";
   }
+  const asking = job.status === "action_required" && job.action?.kind === "input" ? job.action : null;
   const status = job.status === "action_required" ? "Confirming with your wallet…"
     : running ? plain(running.label, running.detail) : job.steps.length ? "Finishing up…" : "Finding the best price…";
 
@@ -49,7 +50,8 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
         {done && job.kind === "close" && r.realized_pnl != null &&
           <div className={`job-big ${r.realized_pnl >= 0 ? "up" : "down"}`}>{signedUsd(r.realized_pnl)}</div>}
         {sub && <div className="job-sub">{sub}</div>}
-        {!done && !failed && <div className="job-status">{status}</div>}
+        {asking ? <InputAsk key={job.id + (asking.error ?? "")} job={job} a={asking} />
+          : !done && !failed && <div className="job-status">{status}</div>}
         {failed && <div className="job-err">{friendlyError(job.error)}</div>}
 
         {(done || failed) && <Button kind={done ? "primary" : "secondary"} onClick={onDismiss}>{done ? "Done" : "Close"}</Button>}
@@ -69,11 +71,33 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
   );
 }
 
+/** A job that needs the user to type something (an exchange's invite code). */
+function InputAsk({ job, a }: { job: Job; a: Action }) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async (body: object) => {
+    setBusy(true);
+    try { await api(`/jobs/${job.id}/action`, body); } catch { setBusy(false); }
+  };
+  return (
+    <form className="job-ask" onSubmit={e => { e.preventDefault(); if (v.trim()) send({ results: { [a.id ?? "value"]: v.trim() } }); }}>
+      {a.label && <div className="job-ask-label">{a.label}</div>}
+      {a.message && <div className="muted small">{a.message}</div>}
+      <input autoFocus value={v} onChange={e => setV(e.target.value)} placeholder={a.placeholder ?? ""}
+        autoCapitalize="characters" autoComplete="off" spellCheck={false} disabled={busy} />
+      {a.error && <div className="job-err small">{a.error}</div>}
+      <Button kind="primary" disabled={busy || !v.trim()}>{busy ? "Checking…" : "Continue"}</Button>
+      <button type="button" className="link-btn muted" disabled={busy}
+        onClick={() => send({ error: "cancelled: no invite code" })}>Cancel</button>
+    </form>
+  );
+}
+
 /** Server step label + detail -> one short line for people. */
 function plain(label: string, detail?: string | null): string {
   const eta = detail?.match(/~(\d+)s/)?.[1];
   const wait = eta ? ` · about ${+eta > 90 ? `${Math.round(+eta / 60)} min` : `${eta}s`}` : "";
-  const ex = label.match(/on (Hyperliquid|Lighter|Aster|Pacifica)/)?.[1];
+  const ex = label.match(/on ([A-Z][A-Za-z]+)/)?.[1];
   if (/^Preparing your account/.test(label)) return `Moving your cash to ${ex}${wait}`;
   if (/^Enabling trading|^Allow/.test(label)) return `Setting up ${ex ?? "the exchange"} (one time)`;
   if (/^(Long|Short) /.test(label)) return `Placing your order on ${ex}`;
@@ -85,6 +109,7 @@ function friendlyError(e: string | null): string {
   const m = e ?? "";
   if (/insufficient|not enough|margin/i.test(m)) return "Not enough money on the exchange for this order. Try a smaller size.";
   if (/region|not available/i.test(m)) return "This exchange isn't available right now. Try another exchange.";
+  if (/invite code/i.test(m)) return m.replace(/^wallet: cancelled: no invite code$/, "Arcus needs an invite code to trade. No money moved.");
   if (/rejected|denied|user rejected/i.test(m)) return m.includes("wallet") ? "You cancelled it in your wallet." : m.replace(/^order rejected: /, "The exchange rejected the order: ");
   if (/restart|lost track/i.test(m)) return "We lost track of this one. Your money is safe; check your positions.";
   return m || "Something went wrong. Your money is safe.";

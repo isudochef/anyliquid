@@ -24,7 +24,8 @@ BOOK_TTL_S = 1.5
 # Aster lists USDT, USD1, USDC and U perps; we fund it with USDC that counts as
 # collateral for USDT perps in multi-asset mode, so only USDT-settled markets.
 SETTLE_OK = {"hyperliquid": {"USDC"}, "lighter": {"USDC"}, "pacifica": {"USDC"},
-             "aster": {"USDT"}, "perpl": {"AUSD"}}
+             "aster": {"USDT"}, "perpl": {"AUSD"},
+             "arcus": {"USDG"}}
 
 
 @dataclass
@@ -158,7 +159,7 @@ class MarketHub:
                                 float((m.get("precision") or {}).get("amount") or 0)),
                     volume_24h=vol, hip3=hip3)
                 a = assets.setdefault(base, Asset(base))
-                if hip3:
+                if hip3 or info.get("tradfi"):     # HIP-3 dexes, Arcus equities/ETFs
                     a.category = "tradfi"
                 cur = a.markets.get(v)
                 # several HIP-3 dexes can list the same stock: keep the liquid one

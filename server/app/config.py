@@ -91,6 +91,12 @@ class Settings:
     perpl_builder_id: int = int(os.environ.get("PERPL_BUILDER_ID", 0))
     perpl_builder_fee_per_100k: int = int(os.environ.get("PERPL_BUILDER_FEE_PER_100K", 0))
     monad_rpc: str = os.environ.get("MONAD_RPC", "https://rpc.monad.xyz")
+    # Arcus (Robinhood Chain, USDG). Perps are invite-only per wallet; live
+    # trading per user id while it's tested (Venue.users).
+    arcus_live: bool = _b("ARCUS_LIVE", True)
+    arcus_users: str = os.environ.get("ARCUS_USERS", "").strip()
+    arcus_api: str = os.environ.get("ARCUS_API", "https://api.arcus.xyz")
+    robinhood_rpc: str = os.environ.get("ROBINHOOD_RPC", "https://rpc.mainnet.chain.robinhood.com")
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
     # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
     solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")

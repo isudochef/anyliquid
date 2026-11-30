@@ -370,3 +370,55 @@ def test_perpl_request_signature():
     sig = base64.urlsafe_b64decode(h["X-API-Signature"] + "==")
     k.sk.public_key().verify(sig, canonical.encode())      # raises if wrong
     assert "=" not in h["X-API-Signature"] and h["X-API-Key"] == "tok"
+
+
+def test_arcus_order_payload_ticks_and_units():
+    from decimal import Decimal
+
+    from app.venues import arcus_api as A
+    m = {"marketId": 1, "tickSize": "0.1", "stepSize": "0.00000001", "baseAsset": "BTC",
+         "tickTiers": [{"upToPrice": "500000", "tick": "0.1"}, {"upToPrice": "1000000", "tick": "0.2"},
+                       {"tick": "5"}]}
+    assert A.snap_price(m, 60123.47, "buy") == Decimal("60123.4")
+    assert A.snap_price(m, 60123.41, "sell") == Decimal("60123.5")
+    assert A.snap_price(m, 600000.3, "buy") == Decimal("600000.2")       # coarser band
+    assert A.floor_qty(m, 0.123456789) == Decimal("0.12345678")
+    p = A.order_payload("0xAbC0000000000000000000000000000000000001", m, "sell", Decimal("60123.5"),
+                        Decimal("0.001"), True, 1_800_000_000_000_000, 1_700_000_000_000_000_000, "cid1")
+    assert p == ('{"ad":"0xabc0000000000000000000000000000000000001","ai":0,"c":"cid1",'
+                 '"ct":1700000000000000000,"g":1800000000000000000,"m":1,"op":1,"p":601235,'
+                 '"q":100000,"r":1,"s":1,"t":2,"v":1}')
+    assert A.quote_units(12.3456789) == 12_345_678_000                    # 6 dp on-chain, 9 dp engine
+    assert A.max_leverage({"initialMarginFraction": "0.05", "offHoursInitialMarginFraction": "0.075"}) == 13.33
+
+
+def test_arcus_deposit_calls_and_typed_data():
+    from eth_account import Account
+    from eth_account.messages import encode_typed_data
+
+    from app.venues import arcus_api as A
+    owner = "0x00000000000000000000000000000000000000aa"
+    approve, dep = A.deposit_calls(owner, 10_000_000)
+    assert approve["to"] == A.USDG and approve["data"].startswith("0x095ea7b3")
+    assert A.DEPOSIT_PROXY[2:] in approve["data"]
+    words = [dep["data"][10 + 64 * i:10 + 64 * (i + 1)] for i in range(5)]
+    assert dep["data"][:10] == A.DEPOSIT_SEL and words[0].endswith("aa") and int(words[1], 16) == 0
+    assert words[2].endswith(A.USDG[2:]) and int(words[3], 16) == 10_000_000 and int(words[4], 16) == 1
+    w = Account.create()
+    key, _ = A.ArcusKey.new()
+    for td in (A.api_key_typed_data(key, "Anyliquid", 1_800_000_000_000, "1"),
+               A.withdraw_typed_data(w.address, 5_000_000_000, "2")):
+        sig = w.sign_message(encode_typed_data(full_message=A.full_typed(td))).signature.hex()
+        assert Account.recover_message(encode_typed_data(full_message=A.full_typed(td)),
+                                       signature=sig) == w.address
+        assert set(A.rsv(sig)) == {"r", "s", "v"} and A.rsv(sig)["v"] in ("0x1b", "0x1c")
+
+
+def test_arcus_cross_liq():
+    from app.venues.arcus_live import cross_liq
+    # $100 equity, long 1 @ 1000, mmf 2%, nothing else: liq where 100 + (L-1000) = 0.02 L
+    L = cross_liq(1.0, 1000.0, 0.02, 100.0, 0.0)
+    assert abs(L - 900 / 0.98) < 1e-6
+    S = cross_liq(-1.0, 1000.0, 0.02, 100.0, 0.0)                      # short: above the mark
+    assert S > 1000 and abs(100 - (S - 1000) - 0.02 * S) < 1e-6
+    assert cross_liq(1.0, 1000.0, 0.02, 5000.0, 0.0) is None            # can't be liquidated

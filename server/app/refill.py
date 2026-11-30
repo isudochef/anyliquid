@@ -2,12 +2,13 @@
 
 The relayer (RELAYER_KEY) pays ETH on Arbitrum for gasless deposits and
 collects the users' network fees back in USDC. It also drips MON (Perpl on
-Monad) and BNB (Aster's BNB Chain exit), and the Solana sponsor
+Monad), BNB (Aster's BNB Chain exit) and ETH on Robinhood Chain (Arcus exit),
+and the Solana sponsor
 (SOLANA_FEE_PAYER_KEY) pays Pacifica's Solana fees. Every REFILL_EVERY_S:
 
   1. collected USDC >= USDC_SWEEP -> swapped to ETH on Arbitrum (Relay), so the
      fees users pay go back into the gas they paid for
-  2. MON / BNB / SOL below their floor -> bridged from the relayer's ETH, as
+  2. MON / BNB / RH_ETH / SOL below their floor -> bridged from the relayer's ETH, as
      long as the ETH left stays above ETH_RESERVE
   3. ETH below ETH_LOW -> logged as an error and shown on /api/ops/gas
 
@@ -23,7 +24,7 @@ import httpx
 
 from . import cash, gasless, rails
 from .config import ARB_USDC, ARBITRUM_CHAIN_ID, settings
-from .evm_chain import BSC, MONAD
+from .evm_chain import BSC, MONAD, ROBINHOOD
 
 log = logging.getLogger("refill")
 
@@ -38,6 +39,7 @@ SOLANA_CHAIN_ID, SOL_NATIVE = 792703809, "11111111111111111111111111111111"
 TARGETS = {
     "MON": (3.0, 0.25),        # a Perpl drip is 0.2 MON (~$0.002)
     "BNB": (0.0002, 0.50),     # an Aster BSC exit drip is 0.00002 BNB
+    "RH_ETH": (0.0001, 0.50),  # an Arcus exit drip is 0.00002 ETH on Robinhood Chain
     "SOL": (0.012, 1.50),      # first-deposit top-up 0.003 SOL + fees
 }
 
@@ -65,12 +67,14 @@ async def _usdc(addr: str) -> float:
 async def balances() -> dict:
     r = gasless.relayer()
     sponsor = _sponsor()
-    eth, usdc, mon, bnb, sol = await asyncio.gather(
+    eth, usdc, mon, bnb, rh, sol = await asyncio.gather(
         r.eth_balance(), _usdc(r.address), MONAD.native_balance(r.address),
-        BSC.native_balance(r.address), _sol_balance(sponsor) if sponsor else asyncio.sleep(0, None),
+        BSC.native_balance(r.address), ROBINHOOD.native_balance(r.address),
+        _sol_balance(sponsor) if sponsor else asyncio.sleep(0, None),
         return_exceptions=True)
     ok = lambda v: None if isinstance(v, Exception) else v
-    return {"ETH": ok(eth), "USDC": ok(usdc), "MON": ok(mon), "BNB": ok(bnb), "SOL": ok(sol)}
+    return {"ETH": ok(eth), "USDC": ok(usdc), "MON": ok(mon), "BNB": ok(bnb), "RH_ETH": ok(rh),
+            "SOL": ok(sol)}
 
 
 async def _bridge(origin_currency: str, amount_units: int, dest_chain: int, dest_currency: str,
@@ -122,6 +126,7 @@ async def tick() -> dict:
     # 2. other chains' gas from ETH
     sponsor = _sponsor()
     dests = {"MON": (MONAD.chain_id, NATIVE, r.address), "BNB": (BSC.chain_id, NATIVE, r.address),
+             "RH_ETH": (ROBINHOOD.chain_id, NATIVE, r.address),
              "SOL": (SOLANA_CHAIN_ID, SOL_NATIVE, sponsor)}
     for sym, (floor, usd) in TARGETS.items():
         have, (chain, cur, to) = bal.get(sym), dests[sym]

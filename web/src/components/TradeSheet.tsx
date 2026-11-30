@@ -128,7 +128,8 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
               <button key={r.venue} className={`pop-row ${r.venue === shownVenue ? "on" : ""}`} disabled={quote ? !r.feasible : false}
                 onClick={() => { setVenue(r.venue === quote?.best ? null : r.venue); setPanel(null); }}>
                 <VenueIcon venue={r.venue} size={22} />
-                <span className="grow">{r.venue_name}{r.venue === quote?.best && <span className="best">Best</span>}</span>
+                <span className="grow">{r.venue_name}{r.venue === quote?.best && <span className="best">Best</span>}
+                  {r.tags?.includes("invite-code") && <span className="muted small">invite code</span>}</span>
                 {quote && (r.feasible
                   ? <span className="muted small">{best && r.venue !== best.venue ? `+${usd(allIn(r) - allIn(best), 3)}` : `fees ${usd(r.total_cost, 3)}`} · {eta(r.eta_s)}</span>
                   : <span className="muted small reason">{r.reason}</span>)}

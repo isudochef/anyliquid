@@ -1,5 +1,6 @@
 """Live driver per venue (see driver.py for the interface)."""
 
+from .arcus_live import ArcusDriver
 from .aster_live import AsterDriver
 from .driver import VenueDriver
 from .hyperliquid_live import HyperliquidDriver
@@ -7,7 +8,8 @@ from .lighter_live import LighterDriver
 from .pacifica_live import PacificaDriver
 from .perpl_live import PerplDriver
 
-DRIVERS = (HyperliquidDriver, LighterDriver, AsterDriver, PacificaDriver, PerplDriver)
+DRIVERS = (HyperliquidDriver, LighterDriver, AsterDriver, PacificaDriver, PerplDriver,
+           ArcusDriver)
 
 
 def build(hub) -> dict[str, VenueDriver]:

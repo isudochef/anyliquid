@@ -64,6 +64,9 @@ def _relay_dest(venue: str, recipient: str | None) -> tuple[int, str, str]:
     if venue == "perpl":                       # AUSD to the user's own Monad address
         from .venues.perpl_api import AUSD, CHAIN_ID
         return CHAIN_ID, AUSD, recipient or _DUMMY_EVM
+    if venue == "arcus":                       # USDG to the user's Robinhood Chain address
+        from .venues.arcus_api import CHAIN_ID, USDG
+        return CHAIN_ID, USDG, recipient or _DUMMY_EVM
     raise ValueError(f"no relay route to {venue}")
 
 

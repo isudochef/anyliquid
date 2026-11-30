@@ -8,7 +8,7 @@ import {
 } from "@privy-io/react-auth/solana";
 import { arbitrum, bsc, monad } from "viem/chains";
 import { api, loadSession, saveSession, sessionFor, setToken, type Config, type Session } from "./api";
-import { b64, devWallet, privyWallet, type SolanaSigner, type Wallet } from "./wallet";
+import { b64, devWallet, privyWallet, robinhood, type SolanaSigner, type Wallet } from "./wallet";
 import App from "./App";
 import { LoginScreen, SettingUp } from "./components/Login";
 import { ToastProvider } from "./components/ui";
@@ -152,7 +152,7 @@ async function boot() {
           loginMethods: ["email"],
           embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" },
             solana: { createOnLogin: "users-without-wallets" }, showWalletUIs: false },
-          defaultChain: arbitrum, supportedChains: [arbitrum, bsc, monad],
+          defaultChain: arbitrum, supportedChains: [arbitrum, bsc, monad, robinhood],
           appearance: { theme: "dark" },
         }}>
           <PrivyGate cfg={cfg} />
