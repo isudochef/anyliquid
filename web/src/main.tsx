@@ -3,6 +3,7 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PrivyProvider, useCreateWallet, useLoginWithEmail, usePrivy, useWallets } from "@privy-io/react-auth";
 import {
+  useCreateWallet as useCreateSolanaWallet,
   useWallets as useSolanaWallets, useSignMessage as useSolanaSignMessage,
   useSignTransaction as useSolanaSignTransaction,
 } from "@privy-io/react-auth/solana";
@@ -53,7 +54,8 @@ function PrivyGate({ cfg }: { cfg: Config }) {
   const { sendCode, loginWithCode } = useLoginWithEmail();
   const { wallets } = useWallets();
   const { createWallet } = useCreateWallet();
-  const { wallets: solWallets } = useSolanaWallets();
+  const { wallets: solWallets, ready: solReady } = useSolanaWallets();
+  const { createWallet: createSolanaWallet } = useCreateSolanaWallet();
   const { signMessage: solSignMessage } = useSolanaSignMessage();
   const { signTransaction: solSignTransaction } = useSolanaSignTransaction();
   const embedded = wallets.find(w => w.walletClientType === "privy");
@@ -125,6 +127,23 @@ function PrivyGate({ cfg }: { cfg: Config }) {
     })();
     return () => { off = true; };
   }, [authenticated, embedded?.address, attempt, !!session]);
+  // Every login should have a Solana wallet too (Pacifica). Privy makes it at
+  // sign-up, but not always: e.g. when the EVM wallet was created another way
+  // first. If it's missing once the app is open, create it here; the link
+  // effect below then registers it with the server.
+  const solTried = useRef(false);
+  useEffect(() => {
+    if (!wallet || !authenticated || !solReady || solEmbedded || solTried.current) return;
+    const hasSol = (user?.linkedAccounts ?? []).some((a: any) =>
+      a.type === "wallet" && a.chainType === "solana" && a.walletClientType === "privy");
+    if (hasSol) return;
+    const t = setTimeout(() => {
+      solTried.current = true;
+      createSolanaWallet().catch(e => console.warn("Solana wallet creation failed", e));
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [!!wallet, authenticated, solReady, solEmbedded?.address, user?.linkedAccounts?.length]);
+
   // Pacifica accounts are owned by the Solana side of the same login. Link it
   // with the server once; after that just attach the signer.
   useEffect(() => {
