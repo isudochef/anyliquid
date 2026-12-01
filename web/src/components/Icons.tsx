@@ -27,13 +27,20 @@ export function VenueIcon({ venue, size = 16, title }: { venue: string; size?: n
 
 /** Asset logo with a badge for every exchange the asset can be traded on. */
 export function AssetAvatar({ asset, venues, size = 52 }: { asset: string; venues: string[]; size?: number }) {
-  const b = Math.max(14, Math.round(size * (venues.length > 3 ? 0.33 : 0.38)));
+  // At most 3 logos; the rest collapse into a "+N" badge so the row never
+  // grows past the avatar.
+  const MAX = 3;
+  const shown = venues.length > MAX ? venues.slice(0, MAX - 1) : venues;
+  const more = venues.length - shown.length;
+  const b = Math.max(14, Math.round(size * (venues.length > 2 ? 0.33 : 0.38)));
   return (
     <span className="avatar" style={{ width: size, height: size }}>
       <AssetIcon asset={asset} size={size} />
       {venues.length > 0 && (
         <span className="vbadges" title={venues.join(", ")}>
-          {venues.map(v => <span key={v} className="vbadge" style={{ width: b, height: b }}>
+          {more > 0 && <span className="vbadge more" style={{ width: b, height: b, fontSize: Math.max(8, Math.round(b * 0.5)) }}>
+            +{more}</span>}
+          {[...shown].reverse().map(v => <span key={v} className="vbadge" style={{ width: b, height: b }}>
             <VenueIcon venue={v} size={b} /></span>)}
         </span>)}
     </span>
