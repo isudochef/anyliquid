@@ -12,6 +12,18 @@ const STEP: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "1h": 36
 
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
+// Times in the viewer's own timezone (lightweight-charts shows UTC by default).
+const d = (t: Time) => new Date((t as number) * 1000);
+const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, o);
+const F = {
+  hover: fmt({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+  hoverDay: fmt({ weekday: "short", day: "numeric", month: "short", year: "numeric" }),
+  hm: fmt({ hour: "2-digit", minute: "2-digit" }),
+  dm: fmt({ day: "numeric", month: "short" }),
+  my: fmt({ month: "short", year: "numeric" }),
+  y: fmt({ year: "numeric" }),
+};
+
 export type ChartLine = { price: number; title: string; color: string };
 export type ChartMark = { t: number; side: "buy" | "sell" };
 
@@ -29,9 +41,12 @@ export function PriceChart({ asset, live, lines, marks, initialRange, compact }:
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Area"> | null>(null);
   const last = useRef<Candle | null>(null);
+  const data = useRef<Candle[]>([]);           // every candle on the chart, oldest first
+  const older = useRef<{ busy: boolean; done: boolean }>({ busy: false, done: false });
   const r0 = RANGES.find(r => r[0] === initialRange) ?? RANGES[0];
   const [range, setRange] = useState<string>(r0[0]);
   const [interval, setInterval_] = useState<string>(r0[1]);
+  const ivl = useRef(interval); ivl.current = interval;
   const drawn = useRef<IPriceLine[]>([]);
   const [line, setLine] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -48,7 +63,11 @@ export function PriceChart({ asset, live, lines, marks, initialRange, compact }:
         fontFamily: "Inter, system-ui, sans-serif", fontSize: 12, attributionLogo: false } as any,
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.08 } },
-      timeScale: { borderVisible: false, visible: false, rightOffset: 6 },
+      timeScale: { borderVisible: false, visible: true, rightOffset: 6, timeVisible: true, secondsVisible: false,
+        // TickMarkType: 0 year, 1 month, 2 day of month, 3 time, 4 time with seconds
+        tickMarkFormatter: (t: Time, type: number) => type === 0 ? F.y.format(d(t))
+          : type === 1 ? F.my.format(d(t)) : type === 2 ? F.dm.format(d(t)) : F.hm.format(d(t)) },
+      localization: { timeFormatter: (t: Time) => (STEP[ivl.current] >= 86400 ? F.hoverDay : F.hover).format(d(t)) },
       crosshair: { mode: CrosshairMode.Magnet,
         vertLine: { color: "#ffffff33", labelBackgroundColor: "#22222c" },
         horzLine: { color: "#ffffff33", labelBackgroundColor: "#22222c" } },
@@ -65,7 +84,12 @@ export function PriceChart({ asset, live, lines, marks, initialRange, compact }:
     return () => { c.remove(); chart.current = null; series.current = null; };
   }, [line]);
 
-  // history
+  // history: the selected range first; the tail refreshes every 30 s
+  const draw = (cs: Candle[]) => {
+    if (line) (series.current as ISeriesApi<"Area">).setData(cs.map(c => ({ time: c[0] as UTCTimestamp, value: c[4] })));
+    else (series.current as ISeriesApi<"Candlestick">).setData(cs.map(c =>
+      ({ time: c[0] as UTCTimestamp, open: c[1], high: c[2], low: c[3], close: c[4] })));
+  };
   useEffect(() => {
     let stop = false;
     const load = async (first: boolean) => {
@@ -74,18 +98,53 @@ export function PriceChart({ asset, live, lines, marks, initialRange, compact }:
         const d = await api<{ candles: Candle[] }>(`/candles/${encodeURIComponent(asset)}?interval=${interval}&range=${range}`);
         if (stop || !series.current) return;
         const cs = d.candles;
-        last.current = cs.at(-1) ?? null;
-        if (line) (series.current as ISeriesApi<"Area">).setData(cs.map(c => ({ time: c[0] as UTCTimestamp, value: c[4] })));
-        else (series.current as ISeriesApi<"Candlestick">).setData(cs.map(c =>
-          ({ time: c[0] as UTCTimestamp, open: c[1], high: c[2], low: c[3], close: c[4] })));
-        if (first) chart.current?.timeScale().fitContent();
-        setState(cs.length ? "ok" : "empty");
+        if (first) {
+          data.current = cs; older.current = { busy: false, done: false };
+          draw(cs);
+          chart.current?.timeScale().fitContent();
+        } else if (cs.length) {
+          // keep scrolled-back history: replace only the overlapping tail
+          const from = cs[0][0];
+          const keep = data.current.filter(c => c[0] < from);
+          data.current = [...keep, ...cs];
+          const lr = chart.current?.timeScale().getVisibleLogicalRange();
+          draw(data.current);
+          if (lr) chart.current?.timeScale().setVisibleLogicalRange(lr);
+        }
+        last.current = data.current.at(-1) ?? null;
+        setState(data.current.length ? "ok" : "empty");
         setLoaded(v => v + 1);
       } catch { if (!stop && first) setState("error"); }
     };
     load(true);
     const t = setInterval(() => load(false), 30000);
     return () => { stop = true; clearInterval(t); };
+  }, [asset, interval, range, line]);
+
+  // dragging back past the oldest candle loads the page before it
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    const onRange = async (lr: { from: number; to: number } | null) => {
+      const o = older.current;
+      if (!lr || lr.from > 10 || o.busy || o.done || !data.current.length || !series.current) return;
+      o.busy = true;
+      try {
+        const oldest = data.current[0][0];
+        const d = await api<{ candles: Candle[] }>(
+          `/candles/${encodeURIComponent(asset)}?interval=${interval}&range=${range}&before=${oldest}`);
+        const add = d.candles.filter(x => x[0] < oldest);
+        if (!add.length) { o.done = true; return; }
+        if (chart.current !== c || data.current[0]?.[0] !== oldest) return;   // reloaded meanwhile
+        const cur = c.timeScale().getVisibleLogicalRange();
+        data.current = [...add, ...data.current];
+        draw(data.current);
+        if (cur) c.timeScale().setVisibleLogicalRange({ from: cur.from + add.length, to: cur.to + add.length });
+        setLoaded(v => v + 1);
+      } catch { /* try again on the next drag */ } finally { o.busy = false; }
+    };
+    c.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    return () => { try { c.timeScale().unsubscribeVisibleLogicalRangeChange(onRange); } catch { /* removed */ } };
   }, [asset, interval, range, line]);
 
   // entry / liquidation lines and B/S markers

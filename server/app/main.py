@@ -183,11 +183,13 @@ async def live(asset: str, request: Request, venue: str | None = None):
 
 
 @app.get("/api/candles/{asset}")
-async def price_history(asset: str, interval: str = "15m", range: str = "1D"):
-    """OHLC candles for the chart: [[unix_s, open, high, low, close, volume], ...]."""
+async def price_history(asset: str, interval: str = "15m", range: str = "1D",
+                        before: int | None = None):
+    """OHLC candles for the chart: [[unix_s, open, high, low, close, volume], ...].
+    `before` (unix s): the page of older candles ending there (chart scroll-back)."""
     await hub.ready.wait()
     try:
-        return await candles.get(hub, asset, interval, range)
+        return await candles.get(hub, asset, interval, range, before)
     except KeyError:
         raise HTTPException(404, f"unknown asset {asset}")
     except ValueError as e:

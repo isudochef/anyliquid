@@ -16,6 +16,7 @@ INTERVAL_S = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86
 RANGE_S = {"1D": 86400, "1W": 7 * 86400, "1M": 30 * 86400, "3M": 90 * 86400,
            "6M": 180 * 86400, "1Y": 365 * 86400, "ALL": None}
 MAX_CANDLES = 2000
+PAGE_CANDLES = 1000          # older candles per scroll-back page
 TTL_S = 10
 
 _cache: dict[tuple, tuple[float, dict]] = {}
@@ -37,20 +38,25 @@ async def _hyperliquid(coin: str, interval: str, start_ms: int, end_ms: int) -> 
             for c in r.json()]
 
 
-async def get(hub: MarketHub, key: str, interval: str, rng: str) -> dict:
+async def get(hub: MarketHub, key: str, interval: str, rng: str, before: int | None = None) -> dict:
     if interval not in INTERVAL_S or rng.upper() not in RANGE_S:
         raise ValueError("bad interval or range")
     rng = rng.upper()
     a = hub.asset(key)
     if not a:
         raise KeyError(key)
-    hit = _cache.get((a.key, interval, rng))
-    if hit and time.time() - hit[0] < TTL_S:
+    ck = (a.key, interval, rng, before)
+    hit = _cache.get(ck)
+    if hit and time.time() - hit[0] < (TTL_S if before is None else 3600):
         return hit[1]
 
-    end_ms = int(time.time() * 1000)
-    span = RANGE_S[rng] or INTERVAL_S[interval] * MAX_CANDLES
-    span = min(span, INTERVAL_S[interval] * MAX_CANDLES)        # never more than MAX_CANDLES
+    if before is not None:                                      # a page of older candles
+        end_ms = int(before) * 1000 - 1
+        span = INTERVAL_S[interval] * PAGE_CANDLES
+    else:
+        end_ms = int(time.time() * 1000)
+        span = RANGE_S[rng] or INTERVAL_S[interval] * MAX_CANDLES
+        span = min(span, INTERVAL_S[interval] * MAX_CANDLES)    # never more than MAX_CANDLES
     start_ms = end_ms - span * 1000
 
     order = sorted(a.markets.values(), key=lambda m: (m.venue != "hyperliquid", -m.volume_24h))
@@ -73,6 +79,8 @@ async def get(hub: MarketHub, key: str, interval: str, rng: str) -> dict:
         raise RuntimeError(f"no candles: {last_err}")
     out = {"asset": a.key, "interval": interval, "range": rng, "source": source,
            "candles": [[int(r[0] // 1000), r[1], r[2], r[3], r[4], r[5] or 0] for r in rows
-                       if r[0] >= start_ms and None not in r[1:5]]}
-    _cache[(a.key, interval, rng)] = (time.time(), out)
+                       if start_ms <= r[0] <= end_ms and None not in r[1:5]]}
+    if len(_cache) > 500:                                       # scroll-back pages pile up
+        _cache.clear()
+    _cache[ck] = (time.time(), out)
     return out
