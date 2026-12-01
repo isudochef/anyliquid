@@ -1,7 +1,7 @@
 import "./polyfills";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { PrivyProvider, useLoginWithEmail, usePrivy, useWallets } from "@privy-io/react-auth";
+import { PrivyProvider, useCreateWallet, useLoginWithEmail, usePrivy, useWallets } from "@privy-io/react-auth";
 import {
   useWallets as useSolanaWallets, useSignMessage as useSolanaSignMessage,
   useSignTransaction as useSolanaSignTransaction,
@@ -52,6 +52,7 @@ function PrivyGate({ cfg }: { cfg: Config }) {
   const { ready, authenticated, logout, getAccessToken, user, exportWallet } = usePrivy();
   const { sendCode, loginWithCode } = useLoginWithEmail();
   const { wallets } = useWallets();
+  const { createWallet } = useCreateWallet();
   const { wallets: solWallets } = useSolanaWallets();
   const { signMessage: solSignMessage } = useSolanaSignMessage();
   const { signTransaction: solSignTransaction } = useSolanaSignTransaction();
@@ -88,6 +89,23 @@ function PrivyGate({ cfg }: { cfg: Config }) {
       saveSession(null); setToken(null); setSession(null); setWallet(null);
     }
   }, [ready, authenticated, embedded?.address]);
+  // Code accepted but no embedded wallet yet: Privy usually makes it within a
+  // few seconds. If it hasn't, create it ourselves, then give up with an error
+  // (instead of an endless spinner).
+  useEffect(() => {
+    if (!ready || !authenticated || embedded || session) return;
+    let off = false;
+    const t = setTimeout(async () => {
+      try { await createWallet(); }
+      catch (e: any) {
+        if (off) return;
+        const m = e?.message ?? String(e);
+        if (!/already has/i.test(m)) setErr(`We couldn't set up your wallet (${m}). Try again, or use a different browser.`);
+      }
+    }, 10000);
+    const giveUp = setTimeout(() => { if (!off) setErr("Setting up your wallet is taking too long. Try again, or use a different browser."); }, 40000);
+    return () => { off = true; clearTimeout(t); clearTimeout(giveUp); };
+  }, [ready, authenticated, embedded?.address, !!session, attempt]);
   // Real signer for the embedded wallet, whichever path got us here.
   useEffect(() => {
     if (!authenticated || !embedded) return;
@@ -133,7 +151,8 @@ function PrivyGate({ cfg }: { cfg: Config }) {
   if (wallet) return <App cfg={cfg} wallet={wallet} email={user?.email?.address ?? session?.email ?? null}
     onExport={() => exportWallet({ address: wallet.address }).catch(e => alert(e?.message ?? e))}
     onLogout={signOut} />;
-  if (!ready || authenticated) return <SettingUp error={err} onRetry={() => { setErr(null); setAttempt(a => a + 1); }} />;
+  if (!ready || authenticated) return <SettingUp error={err} onRetry={() => { setErr(null); setAttempt(a => a + 1); }}
+    onSignOut={authenticated ? signOut : undefined} />;
   return <LoginScreen onEmail={async (email) => { await sendCode({ email }); return "code"; }}
     onCode={async (code) => { await loginWithCode({ code }); }} />;
 }

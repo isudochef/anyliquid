@@ -93,7 +93,8 @@ function CodeStep({ email, onBack, onResend, onCode }:
 }
 
 /** Full-screen wait while the wallet and session are set up. */
-export function SettingUp({ error, onRetry }: { error?: string | null; onRetry?: () => void }) {
+export function SettingUp({ error, onRetry, onSignOut }:
+  { error?: string | null; onRetry?: () => void; onSignOut?: () => void }) {
   return (
     <div className="login center">
       <div className="login-mark"><Logo size={56} /></div>
@@ -101,6 +102,7 @@ export function SettingUp({ error, onRetry }: { error?: string | null; onRetry?:
         <h2>Something went wrong</h2>
         <p className="muted">{error}</p>
         {onRetry && <Button kind="secondary" onClick={onRetry}>Try again</Button>}
+        {onSignOut && <button className="link-btn muted" onClick={onSignOut}>Use a different email</button>}
       </> : <>
         <Spinner size={28} />
         <p className="muted">Setting up your account…</p>
