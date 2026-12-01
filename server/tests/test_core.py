@@ -521,3 +521,33 @@ def test_profile_username_and_avatar():
     app.dependency_overrides[auth.current_user] = lambda: as_(ids[1])["user"]
     assert c.post("/api/me/profile", json={"username": "moon_boy"}).status_code == 409      # case-insensitive
     app.dependency_overrides.clear()
+
+
+def test_privy_webhook_verifies_and_fills_user(monkeypatch):
+    import base64 as b64, hashlib, hmac, json, time as t
+    from dataclasses import replace
+    from fastapi.testclient import TestClient
+    from app import privy_webhook
+    from app.db import db
+    from app.main import app
+    secret = "whsec_" + b64.b64encode(b"k" * 24).decode()
+    monkeypatch.setattr(privy_webhook, "settings", replace(privy_webhook.settings, privy_webhook_secret=secret))
+    addr = Account.create().address.lower()
+    uid = db.x("INSERT INTO users(address, created_at) VALUES (?, 0)", (addr,))
+    body = json.dumps({"type": "user.wallet_created", "user": {"id": "did:privy:hook1", "linked_accounts": [
+        {"type": "email", "address": "Real@Example.com"},
+        {"type": "wallet", "address": addr.upper().replace("0X", "0x"), "chain_type": "ethereum"},
+        {"type": "wallet", "address": "So1anaAddr", "chain_type": "solana"}]}}).encode()
+    ts = str(int(t.time()))
+    sig = b64.b64encode(hmac.new(b"k" * 24, f"msg_1.{ts}.".encode() + body, hashlib.sha256).digest()).decode()
+    h = {"svix-id": "msg_1", "svix-timestamp": ts, "svix-signature": f"v1,{sig}"}
+    c = TestClient(app)
+    assert c.post("/api/webhooks/privy", content=body, headers={**h, "svix-signature": "v1,AAAA"}).status_code == 400
+    assert c.post("/api/webhooks/privy", content=body, headers=h).json() == {"ok": True}
+    u = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    assert u["privy_id"] == "did:privy:hook1" and u["email"] == "real@example.com"
+    assert c.post("/api/webhooks/privy", content=body, headers=h).json()["duplicate"] is True
+    old = str(int(t.time()) - 600)
+    sig_old = b64.b64encode(hmac.new(b"k" * 24, f"msg_2.{old}.".encode() + body, hashlib.sha256).digest()).decode()
+    assert c.post("/api/webhooks/privy", content=body,
+                  headers={"svix-id": "msg_2", "svix-timestamp": old, "svix-signature": f"v1,{sig_old}"}).status_code == 400

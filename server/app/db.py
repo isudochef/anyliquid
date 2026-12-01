@@ -35,6 +35,15 @@ CREATE TABLE IF NOT EXISTS gas_fees (
     cost REAL NOT NULL,                    -- cost_eth x eth_usd
     created_at REAL NOT NULL
 );
+-- Privy webhook deliveries (privy_webhook.py), one row per svix-id
+CREATE TABLE IF NOT EXISTS privy_events (
+    id INTEGER PRIMARY KEY,
+    svix_id TEXT UNIQUE NOT NULL,
+    type TEXT NOT NULL,
+    privy_user TEXT,
+    payload TEXT NOT NULL,
+    received_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS login_nonces (
     address TEXT PRIMARY KEY, nonce TEXT NOT NULL, created_at REAL NOT NULL
 );

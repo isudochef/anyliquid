@@ -43,6 +43,8 @@ class Settings:
     # Optional: lets the server read the user's verified email and wallets from
     # Privy's REST API at login (Dashboard -> App settings -> App secret).
     privy_app_secret: str = os.environ.get("PRIVY_APP_SECRET", "")
+    # Signing secret of the Privy webhook endpoint (whsec_...), for /api/webhooks/privy
+    privy_webhook_secret: str = os.environ.get("PRIVY_WEBHOOK_SECRET", "").strip()
     cors_origins: tuple = tuple(
         os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(","))
 

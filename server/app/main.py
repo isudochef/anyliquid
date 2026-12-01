@@ -225,6 +225,13 @@ AVATAR_RE = re.compile(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
 AVATAR_MAX_BYTES = 150_000            # the app sends a 256 px JPEG, ~15-40 KB
 
 
+@app.post("/api/webhooks/privy")
+async def privy_webhook(request: Request):
+    """Privy -> Svix -> here. Verified with PRIVY_WEBHOOK_SECRET; see privy_webhook.py."""
+    from . import privy_webhook
+    return privy_webhook.handle(await request.body(), request.headers)
+
+
 @app.post("/api/me/profile")
 def update_profile(req: ProfileReq, user=Depends(auth.current_user)):
     """Username and profile picture. Only the fields sent are changed."""
