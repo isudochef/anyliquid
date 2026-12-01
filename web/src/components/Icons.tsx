@@ -38,7 +38,7 @@ export function AssetAvatar({ asset, venues, size = 52 }: { asset: string; venue
       <AssetIcon asset={asset} size={size} />
       {venues.length > 0 && (
         <span className="vbadges" title={venues.join(", ")}>
-          {more > 0 && <span className="vbadge more" style={{ width: b, height: b, fontSize: Math.max(8, Math.round(b * 0.5)) }}>
+          {more > 0 && <span className="vbadge more" style={{ minWidth: b, height: b, borderRadius: b / 2, fontSize: Math.max(9, Math.round(b * 0.55)) }}>
             +{more}</span>}
           {[...shown].reverse().map(v => <span key={v} className="vbadge" style={{ width: b, height: b }}>
             <VenueIcon venue={v} size={b} /></span>)}
