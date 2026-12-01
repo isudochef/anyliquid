@@ -422,3 +422,37 @@ def test_arcus_cross_liq():
     S = cross_liq(-1.0, 1000.0, 0.02, 100.0, 0.0)                      # short: above the mark
     assert S > 1000 and abs(100 - (S - 1000) - 0.02 * S) < 1e-6
     assert cross_liq(1.0, 1000.0, 0.02, 5000.0, 0.0) is None            # can't be liquidated
+
+
+def test_risex_typehashes_and_order_packing():
+    from eth_utils import keccak
+    from app.venues import risex_api as R
+    th = lambda s: "0x" + keccak(text=s).hex()
+    # typehashes read off RISEx's mainnet Authorization contract (developer docs)
+    assert th("VerifyWitness(address account,address target,bytes32 hash,uint48 nonceAnchor,"
+              "uint8 nonceBitmap,uint32 deadline)") == \
+        "0x055e6bcbf2ba5ff1c2ba5dc95b6648a5de6aaab3185251a34e3b88c11e116821"
+    # docs' worked example: BTC (1), 200 steps, 550248 ticks, postOnly + Limit + GTC, Buy
+    flags = (1 << 1) | (1 << 5)
+    want = (1 << 70) | (200 << 38) | (550248 << 14) | (flags << 6) | (1 << 1)
+    assert R.pack_order(1, 200, 550248, False, False, order_type=1, tif=0, post_only=True) == want
+    ioc_sell_ro = R.pack_order(1, 200, 550248, True, True)
+    assert (ioc_sell_ro >> 6) & 0xFF == 1 | 1 << 2 | 1 << 5 | 3 << 6
+    w = lambda v: int(v).to_bytes(32, "big")
+    assert R.place_hash(want) == keccak(keccak(b"RISE_PERPS_PLACE_ORDER_V1") + w(1) + w(want) + w(0) + w(0) + w(0))
+    m = {"config": {"step_size": "0.000001", "step_price": "0.1"}}
+    assert R.floor_steps(m, 0.0002009) == 200
+    assert R.price_ticks(m, 55024.87, "buy") == 550248 and R.price_ticks(m, 55024.81, "sell") == 550249
+
+
+def test_risex_withdraw_permit_recovers():
+    from eth_account import Account
+    from eth_account.messages import encode_typed_data
+    from app.venues import risex_api as R
+    a = Account.create()
+    dom = {"name": "RISEx.CollateralManager", "version": "1", "chainId": 4153,
+           "verifyingContract": "0x2c03c7d7e2974c6599b6b108879109281ef3f818"}
+    td = R.withdraw_td(dom, a.address, 25_000_000, 1_000_000, 0, 1_800_000_000, a.address)
+    assert td["message"]["witness"]["netAmount"] == 24_000_000
+    sig = a.sign_message(encode_typed_data(full_message=R.full(td))).signature.hex()
+    assert R.recover(td, "0x" + sig.removeprefix("0x")).lower() == a.address.lower()

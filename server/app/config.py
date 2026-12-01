@@ -97,6 +97,14 @@ class Settings:
     arcus_users: str = os.environ.get("ARCUS_USERS", "").strip()
     arcus_api: str = os.environ.get("ARCUS_API", "https://api.arcus.xyz")
     robinhood_rpc: str = os.environ.get("ROBINHOOD_RPC", "https://rpc.mainnet.chain.robinhood.com")
+    # RISEx (RISE Chain, USDC). Gated mainnet: one invite code per wallet. Live
+    # trading only for these user ids until it's tested ("*" = everyone).
+    risex_live: bool = _b("RISEX_LIVE", True)
+    risex_users: str = os.environ.get("RISEX_USERS", "1").strip()
+    risex_api: str = os.environ.get("RISEX_API", "https://api.rise.trade")
+    risex_web: str = os.environ.get("RISEX_WEB", "https://www.rise.trade")
+    risex_bridge_api: str = os.environ.get("RISEX_BRIDGE_API", "https://api.bridge.risechain.com")
+    rise_rpc: str = os.environ.get("RISE_RPC", "https://rpc.risechain.com")
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
     # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
     solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")

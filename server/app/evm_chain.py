@@ -135,3 +135,5 @@ ROBINHOOD = EvmChain(4663, "Robinhood Chain", settings.robinhood_rpc, "ETH",
                      gas_floor=0.000005,    # a USDG transfer ~0.000002 ETH at 0.02 gwei
                      drip=0.00002,          # ~6 cents; several withdrawals
                      transfer_gas=None)
+# RISEx: read-only (withdraw nonce, fee quote); RISEx sponsors every RISE tx
+RISE = EvmChain(4153, "RISE Chain", settings.rise_rpc, "ETH", gas_floor=0.0, drip=0.0)

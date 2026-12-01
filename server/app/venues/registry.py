@@ -63,6 +63,9 @@ _relay_perpl = Rail("relay_monad", "Relay → Monad, then Perpl deposit", 12, 0.
 # into Arcus for the user (~1 s; $10.07 in -> $10.00 credited, quoted 2026-11-30).
 # The destination calls cost ~$0.05 more than a plain transfer: fixed_fee.
 _relay_arcus = Rail("relay_robinhood", "Relay → Arcus account", 10, 0.05, 0.0, 5, True)
+# One USDC transfer on Arbitrum to the user's RISEx deposit address; RISEx's
+# LayerZero bridge credits the exchange account in ~3-5 min. $20 minimum.
+_risex_deposit = Rail("risex_address", "RISEx deposit address (LayerZero)", 240, 0.0, 0.0, 20, False)
 # measured 2026-11-18: $10.35503 sent, $10.35503 credited (no bridge fee)
 _aster_bridge = Rail("aster_bridge", "Aster deposit contract on Arbitrum",
                      180, 0.0, 0.0, 5, False)
@@ -115,11 +118,20 @@ VENUES: dict[str, Venue] = {
                "Perps are invite-only: one invite code per wallet, asked once",
                "Settles in USDG; Relay swaps your USDC on the way in and out",
                "Not available in the US, UK or Canada")),
+    "risex": Venue(
+        "risex", "RISEx", "RISE Chain", "USDC", 3.0, 1.0, 1.0,
+        {"first": _risex_deposit, "repeat": _risex_deposit},
+        # exit: wallet-signed permit; RISEx bridges to Arbitrum (LayerZero), $1 fee
+        withdraw_fee=1.0, withdraw_eta_s=240, live=settings.risex_live, users=settings.risex_users,
+        notes=("Fully on-chain order book on RISE Chain: crypto, US stocks and commodities",
+               "Invite-only for now: one invite code per wallet, asked once",
+               "Deposits start at $20 and take ~3-5 min; withdrawals cost $1",
+               "Not available in the US")),
 }
 
 # Routing tie-break when costs are equal: Hyperliquid has the widest list and
 # one margin pool across HIP-3 DEXs (brief 3.4 step 1).
-PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3, "perpl": 4, "arcus": 5}
+PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3, "perpl": 4, "arcus": 5, "risex": 6}
 
 
 def open_to(venue: str, user: dict) -> bool:

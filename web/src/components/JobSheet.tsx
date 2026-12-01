@@ -109,7 +109,7 @@ function friendlyError(e: string | null): string {
   const m = e ?? "";
   if (/insufficient|not enough|margin/i.test(m)) return "Not enough money on the exchange for this order. Try a smaller size.";
   if (/region|not available/i.test(m)) return "This exchange isn't available right now. Try another exchange.";
-  if (/invite code/i.test(m)) return m.replace(/^wallet: cancelled: no invite code$/, "Arcus needs an invite code to trade. No money moved.");
+  if (/invite code/i.test(m)) return m.replace(/^wallet: cancelled: no invite code$/, "This exchange needs an invite code to trade. No money moved.");
   if (/rejected|denied|user rejected/i.test(m)) return m.includes("wallet") ? "You cancelled it in your wallet." : m.replace(/^order rejected: /, "The exchange rejected the order: ");
   if (/restart|lost track/i.test(m)) return "We lost track of this one. Your money is safe; check your positions.";
   return m || "Something went wrong. Your money is safe.";

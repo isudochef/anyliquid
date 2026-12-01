@@ -23,7 +23,8 @@ from .venues.paper import builder_fee_rate
 from .venues.registry import PREFERENCE, VENUES, open_to
 
 ONBOARD_ETA_S = {"hyperliquid": 3, "lighter": 15, "pacifica": 3, "aster": 3, "perpl": 3,
-                 "arcus": 20}                       # + an invite code the first time
+                 "arcus": 20,
+                 "risex": 20}                       # + an invite code the first time
 
 
 @dataclass
@@ -157,7 +158,7 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     r.needs_onboarding = not acc.onboarded(user, venue)
     if r.needs_onboarding:
         r.eta_s += ONBOARD_ETA_S.get(venue, 5)
-        if settings.live and venue == "arcus" and acc.driver("arcus").access.get(user["id"]) is False:
+        if settings.live and getattr(acc.driver(venue), "access", {}).get(user["id"]) is False:
             r.tags.append("invite-code")     # shown, but only picked when chosen or the only one
     r.eta_s += 1   # order round trip
     r.total_cost = r.fee + r.builder_fee + rail_fee
@@ -180,7 +181,7 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
 
 # Venues whose tickers are matched to other venues' assets by name only: a
 # market priced far from the rest is a different instrument (or a broken feed).
-PRICE_CHECKED = {"arcus"}
+PRICE_CHECKED = {"arcus", "risex"}
 PRICE_TOLERANCE = 0.2
 
 

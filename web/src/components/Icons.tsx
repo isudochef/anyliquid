@@ -5,6 +5,7 @@ const VENUE_FILES: Record<string, string> = {
   hyperliquid: "/venues/hyperliquid.png", lighter: "/venues/lighter.svg",
   pacifica: "/venues/pacifica.png", aster: "/venues/aster.png", perpl: "/venues/perpl.svg",
   arcus: "/venues/arcus.png",
+  risex: "/venues/risex.png",
 };
 
 /** Asset logo served by our API (resolved + cached server-side); letter badge if none. */

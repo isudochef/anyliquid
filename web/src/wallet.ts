@@ -15,6 +15,12 @@ export const robinhood = defineChain({
   rpcUrls: { default: { http: ["https://rpc.mainnet.chain.robinhood.com"] } },
   blockExplorers: { default: { name: "Blockscout", url: "https://robinhoodchain.blockscout.com" } },
 });
+// RISEx: the wallet only signs typed data on RISE Chain (RISEx pays every tx)
+export const rise = defineChain({
+  id: 4153, name: "RISE Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.risechain.com"] } },
+  blockExplorers: { default: { name: "RISE Explorer", url: "https://explorer.risechain.com" } },
+});
 
 export type TypedData = {
   domain: Record<string, unknown>;
