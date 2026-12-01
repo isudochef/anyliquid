@@ -39,7 +39,7 @@ export function AssetAvatar({ asset, venues, size = 52 }: { asset: string; venue
       {venues.length > 0 && (
         <span className="vbadges" title={venues.join(", ")}>
           {more > 0 && <span className="vbadge more" style={{ minWidth: b, height: b, borderRadius: b / 2, fontSize: Math.max(9, Math.round(b * 0.55)) }}>
-            +{more}</span>}
+            {more}+</span>}
           {[...shown].reverse().map(v => <span key={v} className="vbadge" style={{ width: b, height: b }}>
             <VenueIcon venue={v} size={b} /></span>)}
         </span>)}
@@ -76,6 +76,7 @@ export const Ic = {
   plusBare: ({ size, className }: P) => svg(size, className, <path d="M12 5v14M5 12h14" />),
   check: ({ size, className }: P) => svg(size, className, <path d="m5 12.5 4.5 4.5L19 7.5" />),
   gear: ({ size, className }: P) => svg(size, className, <path fillRule="evenodd" d="M10.3 2.5h3.4l.5 2.6c.6.2 1.1.5 1.6.9l2.5-.9 1.7 3-2 1.7c.1.6.1 1.2 0 1.8l2 1.7-1.7 3-2.5-.9c-.5.4-1 .7-1.6.9l-.5 2.6h-3.4l-.5-2.6c-.6-.2-1.1-.5-1.6-.9l-2.5.9-1.7-3 2-1.7a5 5 0 0 1 0-1.8l-2-1.7 1.7-3 2.5.9c.5-.4 1-.7 1.6-.9zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />, true),
+  edit: ({ size, className }: P) => svg(size, className, <path d="M4 20h4L18.5 9.5a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4" />),
   dots: ({ size, className }: P) => svg(size, className, <><circle cx="5.5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="18.5" cy="12" r="1.8" /></>, true),
   dollar: ({ size, className }: P) => svg(size, className, <path d="M12 3v18M16.5 7.5c-.6-1.3-2.2-2.2-4.5-2.2-2.6 0-4.3 1.3-4.3 3.2 0 4.6 9 2.4 9 7 0 2-1.9 3.3-4.7 3.3-2.4 0-4.2-1-4.8-2.6" />),
   qr: ({ size, className }: P) => svg(size, className, <><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.2" /><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.2" /><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.2" /><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM14 20.5h2M20.5 14v2" /></>),

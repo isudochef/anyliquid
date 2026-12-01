@@ -110,6 +110,12 @@ class DB:
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(users)")}
         if "solana_address" not in cols:   # Pacifica account owner (Privy Solana wallet)
             self.conn.execute("ALTER TABLE users ADD COLUMN solana_address TEXT")
+        if "username" not in cols:         # chosen display name, unique ignoring case
+            self.conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
+            self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_username ON users(lower(username)) "
+                              "WHERE username IS NOT NULL")
+        if "avatar" not in cols:           # profile picture, a small data: URL (resized in the app)
+            self.conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
         if "privy_id" not in cols:         # Privy user DID (did:privy:...), from the verified token
             self.conn.execute("ALTER TABLE users ADD COLUMN privy_id TEXT")
             self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_privy_id ON users(privy_id) "

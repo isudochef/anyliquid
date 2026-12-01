@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type AssetRow, type Config, type Job, type Portfolio } from "./api";
+import { api, type AssetRow, type Config, type Job, type Me, type Portfolio } from "./api";
 import { b64, type Wallet } from "./wallet";
 import { Home, Search, type Tradable } from "./components/Home";
 import { AssetScreen } from "./components/AssetScreen";
@@ -98,6 +98,11 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
   const [markets, setMarkets] = useState<AssetRow[]>([]);
   const [pf, setPf] = useState<Portfolio | null>(null);
   const [hoodTick, setHoodTick] = useState(0);
+  const [me, setMe] = useState<Me>({ username: null, avatar: null });
+  useEffect(() => {
+    api<{ user: Me }>("/me").then(d => setMe({ username: d.user.username ?? null, avatar: d.user.avatar ?? null }))
+      .catch(() => {});
+  }, []);
   const { route, go } = useRoute();
   const { watch, toggle } = useWatchlist();
 
@@ -162,6 +167,7 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
     onOpen={a => go(`asset/${a}`)} onClose={closePos} onPosition={setPosSheet}
     onCloseAll={ps => { queue.current = ps.map(p => ({ venue: p.venue, asset: p.asset })); nextClose(); }} />;
   else if (page === "profile") body = <Profile cfg={cfg} address={wallet.address} email={email} pf={pf} tick={hoodTick} busy={busy}
+    me={me} onMe={setMe}
     onOpenAsset={a => go(`asset/${a}`)} onPositions={t => go(t ? `positions/${t}` : "positions")}
     onSweep={async () => start(await api<Job>("/withdraw", {}))}
     onWithdraw={async v => start(await api<Job>("/withdraw", { venue: v }))}
@@ -179,7 +185,7 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
           <button className={tab === "positions" ? "on" : ""} onClick={() => go("positions")} aria-label="Positions">
             <Ic.positions size={28} />{!!pf?.positions.length && <span className="count">{pf.positions.length}</span>}</button>
           <button className={`me ${tab === "profile" ? "on" : ""}`} onClick={() => go("profile")} aria-label="Profile">
-            <ProfileAvatar address={wallet.address} size={34} /></button>
+            <ProfileAvatar address={wallet.address} src={me.avatar} size={34} /></button>
         </nav>)}
       {posSheet && <PositionSheet target={posSheet} positions={pf?.positions ?? []} cfg={cfg} busy={busy}
         market={tradable.find(m => m.asset === (posSheet.kind === "open" ? posSheet.asset : posSheet.c.asset))}

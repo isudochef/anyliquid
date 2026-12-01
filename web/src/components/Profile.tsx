@@ -3,7 +3,7 @@
 // as bottom sheets from here.
 import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, type Config, type History, type Portfolio } from "../api";
+import { api, type Config, type History, type Me, type Portfolio } from "../api";
 import { signedUsd, usd } from "../format";
 import { Balance } from "./Home";
 import { Ic, VenueIcon } from "./Icons";
@@ -13,17 +13,18 @@ import { ClosedRow, PositionRow, type SheetTarget } from "./PositionSheet";
 
 type Range = "24h" | "7d" | "30d" | "all";
 
-export function Profile({ cfg, address, email, pf, tick, busy, onOpenAsset, onPositions, onSweep, onWithdraw,
+export function Profile({ cfg, address, email, pf, tick, busy, me, onMe, onOpenAsset, onPositions, onSweep, onWithdraw,
   onExport, onLogout, onDeposit, onPosition }:
   { cfg: Config; address: string; email: string | null; pf: Portfolio | null; tick: number; busy: boolean;
+    me: Me; onMe: (m: Me) => void;
     onOpenAsset: (a: string) => void; onPositions: (tab?: string) => void; onSweep: () => void;
     onWithdraw: (venue: string) => void; onExport?: () => void; onLogout: () => void; onDeposit: () => void;
     onPosition: (t: SheetTarget) => void }) {
-  const [sheet, setSheet] = useState<null | "settings" | "exchanges">(null);
+  const [sheet, setSheet] = useState<null | "settings" | "exchanges" | "edit">(null);
   const [hist, setHist] = useState<History | null>(null);
   const [joined, setJoined] = useState<number | null>(null);
   const [tab, setTab] = useState<"open" | "closed">("open");
-  const name = handleFor(address);
+  const name = me.username || handleFor(address);
   const n = pf?.positions.length ?? 0;
   useEffect(() => { api<History>("/history").then(setHist).catch(() => {}); }, [n, tick]);
 
@@ -40,9 +41,12 @@ export function Profile({ cfg, address, email, pf, tick, busy, onOpenAsset, onPo
         <IconButton label="History" onClick={() => onPositions("closed")}><Ic.history size={24} /></IconButton>
         <IconButton label="Settings" onClick={() => setSheet("settings")}><Ic.gear size={24} /></IconButton>
       </div>
-      <ProfileAvatar address={address} size={92} />
+      <button className="pavatar-edit" onClick={() => setSheet("edit")} aria-label="Change profile picture">
+        <ProfileAvatar address={address} src={me.avatar} size={92} />
+        <span className="pavatar-pen"><Ic.edit size={16} /></span></button>
       <h1 className="profile-name">{name}</h1>
       <div className="muted profile-handle">@{name}{cfg.mode === "paper" && <span className="mode-tag">Practice</span>}</div>
+      <button className="link-btn edit-profile" onClick={() => setSheet("edit")}>Edit profile</button>
       <div className="profile-stats">
         {stats.hold != null && <span><Ic.history size={18} />{holdText(stats.hold)} avg. hold</span>}
         <span><Ic.swap size={18} />{stats.trades} trade{stats.trades === 1 ? "" : "s"}</span>
@@ -79,9 +83,69 @@ export function Profile({ cfg, address, email, pf, tick, busy, onOpenAsset, onPo
 
       {sheet === "exchanges" && <ExchangesSheet pf={pf} cfg={cfg} tick={tick} busy={busy} onClose={() => setSheet(null)}
         onSweep={() => { setSheet(null); onSweep(); }} onWithdraw={v => { setSheet(null); onWithdraw(v); }} />}
+      {sheet === "edit" && <EditProfileSheet address={address} me={me} fallback={handleFor(address)}
+        onSaved={m => { onMe(m); setSheet(null); }} onClose={() => setSheet(null)} />}
       {sheet === "settings" && <SettingsSheet address={address} email={email} onClose={() => setSheet(null)}
         onExport={onExport} onLogout={onLogout} />}
     </div>
+  );
+}
+
+/** Square-crop and shrink a photo in the browser: what's uploaded is a ~256 px JPEG. */
+async function shrink(file: File, px = 256): Promise<string> {
+  const img = await createImageBitmap(file);
+  const side = Math.min(img.width, img.height);
+  const c = document.createElement("canvas");
+  c.width = c.height = px;
+  c.getContext("2d")!.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, px, px);
+  img.close();
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
+function EditProfileSheet({ address, me, fallback, onSaved, onClose }:
+  { address: string; me: Me; fallback: string; onSaved: (m: Me) => void; onClose: () => void }) {
+  const [name, setName] = useState(me.username ?? "");
+  const [pic, setPic] = useState<string | null>(me.avatar);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const valid = !name || /^[A-Za-z0-9_]{3,20}$/.test(name);
+  const changed = name !== (me.username ?? "") || pic !== me.avatar;
+  const pick = async (f?: File) => {
+    if (!f) return;
+    setErr(null);
+    try { setPic(await shrink(f)); } catch { setErr("That file isn't a picture we can read."); }
+  };
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const body: Record<string, string> = {};
+      if (name !== (me.username ?? "")) body.username = name;
+      if (pic !== me.avatar) body.avatar = pic ?? "";
+      const d = await api<{ user: Me }>("/me/profile", body);
+      onSaved({ username: d.user.username ?? null, avatar: d.user.avatar ?? null });
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+  return (
+    <Sheet title="Edit profile" onClose={onClose}>
+      <div className="edit-profile-pic">
+        <label className="pavatar-edit" aria-label="Choose a picture">
+          <ProfileAvatar address={address} src={pic} size={96} />
+          <span className="pavatar-pen"><Ic.edit size={16} /></span>
+          <input type="file" accept="image/*" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
+        {pic && <button className="link-btn muted" onClick={() => setPic(null)}>Remove picture</button>}
+      </div>
+      <label className="field edit-profile-field">
+        <span className="muted small">Username</span>
+        <div className="field-box"><span className="field-prefix">@</span>
+          <input value={name} placeholder={fallback} maxLength={20} autoCapitalize="none" autoComplete="off"
+            spellCheck={false} onChange={e => setName(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))} /></div>
+        <span className={`small ${valid ? "muted" : "down"}`}>
+          {valid ? "3-20 letters, numbers or _. Leave empty to use " + fallback + "." : "Use at least 3 characters."}</span>
+      </label>
+      {err && <div className="job-err small">{err}</div>}
+      <Button disabled={!changed || !valid || busy} onClick={save}>{busy ? "Saving…" : "Save"}</Button>
+    </Sheet>
   );
 }
 

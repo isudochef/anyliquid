@@ -140,8 +140,11 @@ export function handleFor(address: string) {
   return ADJ[h(0) % ADJ.length] + MID[h(1) % MID.length] + ANIMAL[h(2) % ANIMAL.length];
 }
 
-export function ProfileAvatar({ address, size = 96 }: { address: string; size?: number }) {
+export function ProfileAvatar({ address, size = 96, src }: { address: string; size?: number; src?: string | null }) {
   const bg = AVATAR_BG[(parseInt(address.slice(-4), 16) || 0) % AVATAR_BG.length];
+  if (src) return (
+    <span className="pavatar" style={{ width: size, height: size }}>
+      <img src={src} alt="" width={size} height={size} className="pavatar-img" /></span>);
   return (
     <span className="pavatar" style={{ width: size, height: size, background: bg }}>
       <svg width={size * .62} height={size * .62} viewBox="0 0 34 34" aria-hidden>

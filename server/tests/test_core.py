@@ -498,3 +498,26 @@ def test_candle_window_and_weekly():
     w = weekly(days)
     assert [r[0] for r in w] == [mon, mon + 7 * 86400_000]
     assert w[0][1:] == [10, 26, 5, 17, 7.0] and w[1][1] == 17
+
+
+def test_profile_username_and_avatar():
+    import base64 as b64
+    from fastapi.testclient import TestClient
+    from app import auth
+    from app.db import db
+    from app.main import app
+    ids = [db.x("INSERT INTO users(address, created_at) VALUES (?, 0)", (Account.create().address.lower(),))
+           for _ in range(2)]
+    c = TestClient(app)
+    as_ = lambda uid: {"user": db.one("SELECT * FROM users WHERE id=?", (uid,))}
+    app.dependency_overrides[auth.current_user] = lambda: as_(ids[0])["user"]
+    pic = "data:image/jpeg;base64," + b64.b64encode(b"\xff\xd8 tiny jpeg").decode()
+    r = c.post("/api/me/profile", json={"username": "Moon_Boy", "avatar": pic})
+    assert r.status_code == 200 and r.json()["user"]["username"] == "Moon_Boy" and r.json()["user"]["avatar"] == pic
+    assert c.post("/api/me/profile", json={"username": "no"}).status_code == 400            # too short
+    assert c.post("/api/me/profile", json={"avatar": "javascript:alert(1)"}).status_code == 400
+    r = c.post("/api/me/profile", json={"avatar": ""})                                       # remove picture,
+    assert r.json()["user"]["avatar"] is None and r.json()["user"]["username"] == "Moon_Boy"  # name untouched
+    app.dependency_overrides[auth.current_user] = lambda: as_(ids[1])["user"]
+    assert c.post("/api/me/profile", json={"username": "moon_boy"}).status_code == 409      # case-insensitive
+    app.dependency_overrides.clear()

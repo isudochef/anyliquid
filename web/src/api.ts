@@ -58,6 +58,9 @@ export type VenueState = { venue: string; name: string; exists: boolean; equity:
   status: string; error: string | null; positions: Position[] };
 export type Transfer = { id: number; src: string; dst: string; amount: number; fee: number; rail: string;
   status: string; created_at: number; meta: { receive?: number; sent?: boolean } };
+/** What the user chose to show: null fields fall back to the generated handle / avatar. */
+export type Me = { username: string | null; avatar: string | null };
+
 export type Portfolio = { cash: number; spendable: number; in_transit: number; transfers: Transfer[];
   equity: number; venue_equity: number; upnl: number;
   venues: Record<string, VenueState>; positions: Position[]; pending_jobs: Job[] };

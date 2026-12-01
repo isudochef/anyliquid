@@ -1,8 +1,10 @@
 """HTTP API. Run: .venv/bin/uvicorn app.main:app --port 8000"""
 
 import asyncio
+import base64
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -64,6 +66,11 @@ class LoginReq(BaseModel):
     signature: str
     email: str | None = None
     privy_token: str | None = None
+
+
+class ProfileReq(BaseModel):
+    username: str | None = None      # "" clears it (back to the generated handle)
+    avatar: str | None = None        # data:image/...;base64,...  ("" removes it)
 
 
 class SolanaLinkReq(BaseModel):
@@ -213,6 +220,47 @@ async def markets():
 
 
 # ---- authed ----------------------------------------------------------------
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
+AVATAR_RE = re.compile(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
+AVATAR_MAX_BYTES = 150_000            # the app sends a 256 px JPEG, ~15-40 KB
+
+
+@app.post("/api/me/profile")
+def update_profile(req: ProfileReq, user=Depends(auth.current_user)):
+    """Username and profile picture. Only the fields sent are changed."""
+    changes = {}
+    if "username" in req.model_fields_set:
+        name = (req.username or "").strip().lstrip("@")
+        if name and not USERNAME_RE.match(name):
+            raise HTTPException(400, "Use 3-20 letters, numbers or _")
+        if name and db.one("SELECT id FROM users WHERE lower(username)=lower(?) AND id<>?", (name, user["id"])):
+            raise HTTPException(409, "That username is taken")
+        changes["username"] = name or None
+    if "avatar" in req.model_fields_set:
+        pic = req.avatar or ""
+        if pic:
+            m = AVATAR_RE.match(pic)
+            try:
+                raw = base64.b64decode(m.group(2), validate=True) if m else b""
+            except ValueError:
+                raw = b""
+            if not raw:
+                raise HTTPException(400, "That picture couldn't be read")
+            if len(raw) > AVATAR_MAX_BYTES:
+                raise HTTPException(400, "That picture is too big")
+        changes["avatar"] = pic or None
+    if changes:
+        try:
+            db.x(f"UPDATE users SET {', '.join(k + '=?' for k in changes)} WHERE id=?",
+                 (*changes.values(), user["id"]))
+        except Exception as e:           # unique index: two people grabbing the same name at once
+            if "UNIQUE" in str(e):
+                raise HTTPException(409, "That username is taken")
+            raise
+    u = db.one("SELECT * FROM users WHERE id=?", (user["id"],))
+    return {"user": u}
+
+
 @app.get("/api/me")
 def me(user=Depends(auth.current_user)):
     return {"user": user,
