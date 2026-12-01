@@ -456,3 +456,32 @@ def test_risex_withdraw_permit_recovers():
     assert td["message"]["witness"]["netAmount"] == 24_000_000
     sig = a.sign_message(encode_typed_data(full_message=R.full(td))).signature.hex()
     assert R.recover(td, "0x" + sig.removeprefix("0x")).lower() == a.address.lower()
+
+
+def test_login_binds_privy_id_and_verified_email(monkeypatch):
+    from eth_account.messages import encode_defunct
+    from fastapi import HTTPException
+    from app import auth
+
+    def sign_in(acct, did, privy_info, client_email="typed@example.com"):
+        monkeypatch.setattr(auth, "verify_privy", lambda t: {"sub": did} if did else {})
+        monkeypatch.setattr(auth, "privy_user", lambda d: privy_info)
+        n = auth.new_nonce(acct.address)
+        sig = acct.sign_message(encode_defunct(text=auth.login_message(acct.address, n))).signature.hex()
+        return auth.login(acct.address, "0x" + sig.removeprefix("0x"), client_email, "tok")["user"]
+
+    a, b = Account.create(), Account.create()
+    # no app secret: the DID is still stored, the client email kept
+    u = sign_in(a, "did:privy:aaa", None)
+    assert u["privy_id"] == "did:privy:aaa" and u["email"] == "typed@example.com"
+    # with the secret: Privy's email replaces the typed one
+    u = sign_in(a, "did:privy:aaa", {"email": "real@example.com", "wallets": {a.address.lower()}})
+    assert u["email"] == "real@example.com"
+    # the same Privy login can't sign in with another wallet, nor this wallet with another login
+    with pytest.raises(HTTPException):
+        sign_in(b, "did:privy:aaa", None)
+    with pytest.raises(HTTPException):
+        sign_in(a, "did:privy:zzz", None)
+    # Privy says the wallet isn't theirs
+    with pytest.raises(HTTPException):
+        sign_in(b, "did:privy:bbb", {"email": "b@example.com", "wallets": {"0xdead"}})

@@ -110,6 +110,10 @@ class DB:
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(users)")}
         if "solana_address" not in cols:   # Pacifica account owner (Privy Solana wallet)
             self.conn.execute("ALTER TABLE users ADD COLUMN solana_address TEXT")
+        if "privy_id" not in cols:         # Privy user DID (did:privy:...), from the verified token
+            self.conn.execute("ALTER TABLE users ADD COLUMN privy_id TEXT")
+            self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_privy_id ON users(privy_id) "
+                              "WHERE privy_id IS NOT NULL")
         ocols = {r["name"] for r in self.conn.execute("PRAGMA table_info(orders)")}
         if "leverage" not in ocols:         # position leverage at the time of the fill
             self.conn.execute("ALTER TABLE orders ADD COLUMN leverage REAL")

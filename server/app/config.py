@@ -40,6 +40,9 @@ class Settings:
     # Must be stable across restarts or stored agent keys become unreadable.
     server_secret: str = os.environ.get("SERVER_SECRET", "dev-only-change-me")
     privy_app_id: str = os.environ.get("PRIVY_APP_ID", "")
+    # Optional: lets the server read the user's verified email and wallets from
+    # Privy's REST API at login (Dashboard -> App settings -> App secret).
+    privy_app_secret: str = os.environ.get("PRIVY_APP_SECRET", "")
     cors_origins: tuple = tuple(
         os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(","))
 

@@ -14,6 +14,7 @@ import hashlib
 import secrets
 import time
 
+import httpx
 import jwt
 from cryptography.fernet import Fernet
 from eth_account import Account
@@ -65,6 +66,25 @@ def verify_privy(token: str | None) -> dict:
         raise HTTPException(401, f"invalid privy token: {e}")
 
 
+def privy_user(did: str) -> dict | None:
+    """{'email', 'wallets'} from Privy's REST API (needs PRIVY_APP_SECRET);
+    None when not configured or unreachable (login then goes on without it)."""
+    if not (settings.privy_app_secret and settings.privy_app_id and did):
+        return None
+    try:
+        r = httpx.get(f"https://auth.privy.io/api/v1/users/{did}", timeout=6,
+                      auth=(settings.privy_app_id, settings.privy_app_secret),
+                      headers={"privy-app-id": settings.privy_app_id})
+        r.raise_for_status()
+        accts = r.json().get("linked_accounts") or []
+    except Exception:
+        return None
+    email = next((a.get("address") for a in accts if a.get("type") == "email" and a.get("address")), None)
+    wallets = {str(a.get("address", "")).lower() for a in accts
+               if a.get("type") == "wallet" and a.get("chain_type", "ethereum") == "ethereum"}
+    return {"email": email.lower() if email else None, "wallets": wallets}
+
+
 def login(address: str, signature: str, email: str | None, privy_token: str | None) -> dict:
     address = address.lower()
     row = db.one("SELECT * FROM login_nonces WHERE address=?", (address,))
@@ -75,12 +95,34 @@ def login(address: str, signature: str, email: str | None, privy_token: str | No
     if recovered.lower() != address:
         raise HTTPException(401, "signature does not match address")
     db.x("DELETE FROM login_nonces WHERE address=?", (address,))
-    verify_privy(privy_token)
+    did = verify_privy(privy_token).get("sub") or None       # did:privy:..., verified
+    info = privy_user(did) if did else None
+    if info is not None and info["wallets"] and address not in info["wallets"]:
+        raise HTTPException(401, "this wallet doesn't belong to this login")
+    if info and info["email"]:
+        email = info["email"]                                   # Privy's verified email wins
     user = db.one("SELECT * FROM users WHERE address=?", (address,))
+    if did:
+        other = db.one("SELECT id FROM users WHERE privy_id=?", (did,))
+        if other and (user is None or other["id"] != user["id"]):
+            raise HTTPException(401, "this login is already linked to another wallet")
+        if user and user.get("privy_id") and user["privy_id"] != did:
+            raise HTTPException(401, "this wallet is linked to a different login")
     if user is None:
-        uid = db.x("INSERT INTO users(address, email, created_at) VALUES (?,?,?)",
-                   (address, email, time.time()))
+        uid = db.x("INSERT INTO users(address, email, privy_id, created_at) VALUES (?,?,?,?)",
+                   (address, email, did, time.time()))
         user = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    else:
+        changes = {}
+        if did and not user.get("privy_id"):
+            changes["privy_id"] = did
+        if (info and info["email"] and info["email"] != (user.get("email") or "").lower()) \
+                or (email and not user.get("email")):
+            changes["email"] = email
+        if changes:
+            db.x(f"UPDATE users SET {', '.join(k + '=?' for k in changes)} WHERE id=?",
+                 (*changes.values(), user["id"]))
+            user = db.one("SELECT * FROM users WHERE id=?", (user["id"],))
     token = jwt.encode({"sub": str(user["id"]), "addr": address,
                         "exp": int(time.time()) + SESSION_TTL},
                        settings.server_secret, algorithm="HS256")
