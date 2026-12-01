@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from eth_account.messages import _hash_eip191_message, encode_typed_data
 
 from ..config import settings
-from .sources import MarketSource
+from .sources import MarketSource, weekly, window
 
 CHAIN_ID = 143
 EXCHANGE = "0x34B6552d57a35a1D042CcAe1951BD1C370112a6F"
@@ -191,6 +191,22 @@ class PerplMarket(MarketSource):
         return {"bids": [[scale_px(m, l["p"]), scale_sz(m, l["s"])] for l in b.get("bid") or []],
                 "asks": [[scale_px(m, l["p"]), scale_sz(m, l["s"])] for l in b.get("ask") or []],
                 "timestamp": (b.get("at") or {}).get("t")}
+
+    has = {"fetchOHLCV": True}
+
+    async def fetch_ohlcv(self, symbol: str, timeframe: str = "1h", since: int | None = None,
+                          limit: int | None = None) -> list[list]:
+        """Perpl has no weekly candles: weeks are built from daily ones."""
+        wk = timeframe == "1w"
+        tf, n = ("1d", (limit or 300) * 7) if wk else (timeframe, limit)
+        step, start, end = window(tf, since, n, 1024)
+        mid = int(self.markets[symbol]["id"])
+        m = self.by_id[mid]
+        r = await self.http.get(f"{settings.perpl_api}/v1/market-data/{mid}/candles/{step}/{start}-{end}")
+        rows = sorted([c["t"], scale_px(m, c["o"]), scale_px(m, c["h"]), scale_px(m, c["l"]),
+                       scale_px(m, c["c"]), float(c.get("v") or 0) / 1e6]
+                      for c in r.raise_for_status().json().get("d") or [])
+        return weekly(rows) if wk else rows
 
     async def live_stats(self, vm) -> dict:
         m = self.by_id.get(int(vm.native))

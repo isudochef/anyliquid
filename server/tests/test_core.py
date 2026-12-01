@@ -485,3 +485,16 @@ def test_login_binds_privy_id_and_verified_email(monkeypatch):
     # Privy says the wallet isn't theirs
     with pytest.raises(HTTPException):
         sign_in(b, "did:privy:bbb", {"email": "b@example.com", "wallets": {"0xdead"}})
+
+
+def test_candle_window_and_weekly():
+    import time
+    from app.venues.sources import weekly, window
+    now = int(time.time() * 1000)
+    step, start, end = window("1h", now - 2000 * 3600_000, 2000, 1500)   # venue caps at 1500
+    assert step == 3600 and end <= now and end - start == 1500 * 3600_000   # newest 1500 kept
+    mon = 1795392000_000                                                     # Mon 2026-11-23 00:00 UTC
+    days = [[mon + i * 86400_000, 10 + i, 20 + i, 5, 11 + i, 1.0] for i in range(9)]
+    w = weekly(days)
+    assert [r[0] for r in w] == [mon, mon + 7 * 86400_000]
+    assert w[0][1:] == [10, 26, 5, 17, 7.0] and w[1][1] == 17

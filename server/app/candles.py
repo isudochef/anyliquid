@@ -2,7 +2,8 @@
 
 Hyperliquid first: its candleSnapshot API covers every HL market, HIP-3 ones
 (`xyz:TSLA`) included, and serves up to 5000 candles per call. Assets HL does
-not list come from the highest-volume venue that has them, via ccxt.
+not list come from the highest-volume venue that has them: ccxt venues, or
+Perpl / Arcus / RISEx through their own candle APIs (sources.py fetch_ohlcv).
 """
 
 import time
@@ -69,7 +70,8 @@ async def get(hub: MarketHub, key: str, interval: str, rng: str, before: int | N
                 ex = hub.ex[m.venue]
                 if not ex.has.get("fetchOHLCV"):
                     continue
-                rows = await ex.fetch_ohlcv(m.symbol, interval, since=start_ms, limit=MAX_CANDLES)
+                rows = await ex.fetch_ohlcv(m.symbol, interval, since=start_ms,
+                                            limit=min(MAX_CANDLES, span // INTERVAL_S[interval] + 1))
             if rows:
                 source = m.venue
                 break

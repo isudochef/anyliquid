@@ -38,7 +38,7 @@ from eth_account.messages import encode_typed_data
 from eth_utils import keccak
 
 from ..config import settings
-from .sources import MarketSource
+from .sources import MarketSource, window
 
 CHAIN_ID = 4153
 USDC = "0xe436820ba0c69702c1d3e601d421c0ef38262739"       # USDC.e on RISE (6 dp)
@@ -320,6 +320,22 @@ class RisexMarket(MarketSource):
         return {"bids": [[wad(x["price"]), wad(x["quantity"])] for x in b.get("bids") or []],
                 "asks": [[wad(x["price"]), wad(x["quantity"])] for x in b.get("asks") or []],
                 "timestamp": int(time.time() * 1000)}
+
+    has = {"fetchOHLCV": True}
+
+    async def fetch_ohlcv(self, symbol: str, timeframe: str = "1h", since: int | None = None,
+                          limit: int | None = None) -> list[list]:
+        step, start, end = window(timeframe, since, limit, 5000)
+        m = self.market_of(symbol)
+        r = await self.http.get(f"{settings.risex_api}/v1/markets/id/{m['market_id']}/trading-view-data",
+                                params={"interval": step * 10 ** 9, "from": start * 10 ** 6,
+                                        "to": end * 10 ** 6})
+        rows = [[int(c["time"]) // 10 ** 6, wad(c["open"]), wad(c["high"]), wad(c["low"]),
+                 wad(c["close"]), wad(c.get("volume"))]
+                for c in (r.raise_for_status().json().get("data") or {}).get("data") or []]
+        # RISEx opens each bar at the previous close, which can sit just outside
+        # the bar's traded high/low: widen them so every bar is well formed
+        return sorted([t, o, max(h, o, c), min(lo, o, c), c, v] for t, o, h, lo, c, v in rows)
 
     async def live_stats(self, vm) -> dict:
         m = next((x for x in await self._markets() if str(x["market_id"]) == vm.native), None)

@@ -35,7 +35,7 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ..config import settings
-from .sources import MarketSource
+from .sources import MarketSource, window
 
 CHAIN_ID = 4663
 USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168"     # Relay's USDG on Robinhood Chain
@@ -204,6 +204,21 @@ class ArcusMarket(MarketSource):
         return {"bids": [[float(p), float(q)] for p, q in b.get("bids") or []],
                 "asks": [[float(p), float(q)] for p, q in b.get("asks") or []],
                 "timestamp": (b.get("timestamp") or 0) // 1000}
+
+    has = {"fetchOHLCV": True}
+
+    async def fetch_ohlcv(self, symbol: str, timeframe: str = "1h", since: int | None = None,
+                          limit: int | None = None) -> list[list]:
+        """[[ms, o, h, l, c, v]] oldest first (oracle-priced bars, gap-filled)."""
+        _, start, end = window(timeframe, since, limit, 1500)
+        m = self.market_of(symbol)
+        r = await self.http.get(f"{settings.arcus_api}/v1/candles", params={
+            "market": m["marketDisplayName"], "timeframe": timeframe,
+            "from": start * 1000, "to": end * 1000})
+        rows = [[c["openTime"] // 1000, float(c["open"]), float(c["high"]), float(c["low"]),
+                 float(c["close"]), float(c.get("volume") or 0)]
+                for c in r.raise_for_status().json().get("candles") or []]
+        return sorted(rows)
 
     async def live_stats(self, vm) -> dict:
         m = next((x for x in await self._markets() if str(x["marketId"]) == vm.native), None)
