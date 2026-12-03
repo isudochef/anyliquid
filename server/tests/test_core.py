@@ -551,3 +551,38 @@ def test_privy_webhook_verifies_and_fills_user(monkeypatch):
     sig_old = b64.b64encode(hmac.new(b"k" * 24, f"msg_2.{old}.".encode() + body, hashlib.sha256).digest()).decode()
     assert c.post("/api/webhooks/privy", content=body,
                   headers={"svix-id": "msg_2", "svix-timestamp": old, "svix-signature": f"v1,{sig_old}"}).status_code == 400
+
+
+def test_veranta_onboarding_txs_and_intent_gate():
+    from eth_account.messages import encode_typed_data
+    from eth_utils import keccak
+    from app.venues import veranta_api as V
+    from app.venues.veranta_live import parse_trades
+    d = "0x" + "ab" * 20
+    tx = V.set_delegate_tx(d, 1804067012)
+    # matches Veranta's own /v2/delegate/set for the same inputs (checked 2026-12-03)
+    assert tx["to"] == V.TRADING_ROUTER and tx["data"] == (
+        "0xd6a510d9" + ("ab" * 20).rjust(64, "0") + "6b87e0c4".rjust(64, "0"))
+    ap = V.approve_tx()
+    assert ap["to"] == V.USDC and ap["data"][:10] == "0x095ea7b3" and V.TRADING_STORAGE.lower()[2:] in ap["data"]
+    # digest gate: our hash of an intent must equal the one Veranta reports
+    intent = {"domain": {"name": "AvantisTrading", "version": "1", "chainId": 8453,
+                         "verifyingContract": V.TRADING_ROUTER},
+              "primaryType": "CloseTradeReq",
+              "types": {"CloseTradeReq": [{"name": "_trader", "type": "address"},
+                                          {"name": "_amount", "type": "uint256"}]},
+              "message": {"_trader": "0x" + "11" * 20, "_amount": "10000000"}}
+    full = {**V.typed(intent), "types": {"EIP712Domain": V._EIP712_DOMAIN, **V.typed(intent)["types"]}}
+    m = encode_typed_data(full_message=full)
+    intent["digest"] = "0x" + keccak(b"\x19" + m.version + m.header + m.body).hex()
+    assert V.digest_ok(intent)
+    key = V.Delegate.new()[0]
+    assert V.recover(intent, key.sign(intent)) == key.address
+    with pytest.raises(V.VerantaError):
+        V.Delegate.new()[0].sign({**intent, "digest": "0x" + "00" * 32})
+    t = parse_trades([{"trade": {"pairIndex": "0", "index": "1", "initialPosToken": "9955000",
+                                 "positionSizeUSDC": "10000000", "openPrice": "15400000000000",
+                                 "buy": False, "leverage": "100000000000", "timestamp": "1796000000"},
+                       "liquidationPrice": "16800000000000", "coinExposure": "0"}])[0]
+    assert t["collateral"] == 9.955 and t["leverage"] == 10 and t["open"] == 1540 and not t["long"]
+    assert abs(t["size"] - 9.955 * 10 / 1540) < 1e-12 and t["liq"] == 1680

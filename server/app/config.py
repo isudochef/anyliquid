@@ -110,6 +110,15 @@ class Settings:
     risex_web: str = os.environ.get("RISEX_WEB", "https://www.rise.trade")
     risex_bridge_api: str = os.environ.get("RISEX_BRIDGE_API", "https://api.bridge.risechain.com")
     rise_rpc: str = os.environ.get("RISE_RPC", "https://rpc.risechain.com")
+    # Veranta (ex-Avantis, Base, USDC). Live only for these user ids until it's
+    # tested ("*" = everyone).
+    veranta_live: bool = _b("VERANTA_LIVE", True)
+    veranta_users: str = os.environ.get("VERANTA_USERS", "1").strip()
+    veranta_txb: str = os.environ.get("VERANTA_TXB", "https://tx-builder.veranta.xyz")
+    veranta_api: str = os.environ.get("VERANTA_API", "https://prod-api.veranta.xyz")
+    veranta_data: str = os.environ.get("VERANTA_DATA", "https://data.veranta.xyz")
+    veranta_feed: str = os.environ.get("VERANTA_FEED", "https://feed-v3.veranta.xyz")
+    base_rpc: str = os.environ.get("BASE_RPC", "https://mainnet.base.org")
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
     # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
     solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")

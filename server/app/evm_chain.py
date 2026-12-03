@@ -135,5 +135,10 @@ ROBINHOOD = EvmChain(4663, "Robinhood Chain", settings.robinhood_rpc, "ETH",
                      gas_floor=0.000005,    # a USDG transfer ~0.000002 ETH at 0.02 gwei
                      drip=0.00002,          # ~6 cents; several withdrawals
                      transfer_gas=None)
+# Veranta setup and exits: the user's wallet sends USDC approve / setDelegate /
+# a Relay transfer on Base; each is ~50k gas at ~0.01 gwei
+BASE = EvmChain(8453, "Base", settings.base_rpc, "ETH",
+                gas_floor=0.000002,     # a few setup / exit txs
+                drip=0.00001)           # ~2 cents
 # RISEx: read-only (withdraw nonce, fee quote); RISEx sponsors every RISE tx
 RISE = EvmChain(4153, "RISE Chain", settings.rise_rpc, "ETH", gas_floor=0.0, drip=0.0)

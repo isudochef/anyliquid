@@ -6,7 +6,7 @@
   --up: #22c55e; --down: #ff5a1f; --long: #12c13b; --short: #ff5a1f;
   --up-bg: rgba(34, 197, 94, .14); --down-bg: rgba(255, 90, 31, .14);
   --warn: #f2b84b;
-  --v-hl: #50e3c2; --v-lighter: #a78bfa; --v-pacifica: #60a5fa; --v-aster: #f59e0b; --v-perpl: #e5e7eb; --v-arcus: #eddfbe; --v-risex: #22e584;
+  --v-hl: #50e3c2; --v-lighter: #a78bfa; --v-pacifica: #60a5fa; --v-aster: #f59e0b; --v-perpl: #e5e7eb; --v-arcus: #eddfbe; --v-risex: #22e584; --v-veranta: #9b5cff;
   --col: 480px; --mono: "JetBrains Mono", ui-monospace, monospace;
   color-scheme: dark;
 }

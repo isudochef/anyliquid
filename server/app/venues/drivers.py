@@ -8,9 +8,10 @@ from .lighter_live import LighterDriver
 from .pacifica_live import PacificaDriver
 from .perpl_live import PerplDriver
 from .risex_live import RisexDriver
+from .veranta_live import VerantaDriver
 
 DRIVERS = (HyperliquidDriver, LighterDriver, AsterDriver, PacificaDriver, PerplDriver,
-           ArcusDriver, RisexDriver)
+           ArcusDriver, RisexDriver, VerantaDriver)
 
 
 def build(hub) -> dict[str, VenueDriver]:

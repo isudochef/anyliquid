@@ -65,6 +65,9 @@ _relay_perpl = Rail("relay_monad", "Relay → Monad, then Perpl deposit", 12, 0.
 _relay_arcus = Rail("relay_robinhood", "Relay → Arcus account", 10, 0.05, 0.0, 5, True)
 # One USDC transfer on Arbitrum to the user's RISEx deposit address; RISEx's
 # LayerZero bridge credits the exchange account in ~3-5 min. $20 minimum.
+# Relay Arbitrum USDC -> USDC in the user's own Base wallet (~2 s, cents). Veranta
+# pulls collateral from that wallet per trade, so this is the whole deposit.
+_relay_veranta = Rail("relay_base", "Relay → your Base wallet", 10, 0.0, 0.0, 5, True)
 _risex_deposit = Rail("risex_address", "RISEx deposit address (LayerZero)", 240, 0.0, 0.0, 20, False)
 # measured 2026-11-18: $10.35503 sent, $10.35503 credited (no bridge fee)
 _aster_bridge = Rail("aster_bridge", "Aster deposit contract on Arbitrum",
@@ -127,11 +130,22 @@ VENUES: dict[str, Venue] = {
                "Invite-only for now: one invite code per wallet, asked once",
                "Deposits start at $20 and take ~3-5 min; withdrawals cost $1",
                "Not available in the US")),
+    "veranta": Venue(
+        "veranta", "Veranta", "Base", "USDC", 4.5, 1.0, 1.0,
+        {"first": _relay_veranta, "repeat": _relay_veranta},
+        # exit: USDC from the Base wallet -> Relay deposit address -> Arbitrum
+        withdraw_fee=0.03, withdraw_eta_s=30, live=settings.veranta_live, users=settings.veranta_users,
+        notes=("Formerly Avantis: crypto, forex, metals and stocks on Base, priced by oracle",
+               "No order book: fills at the oracle price plus a small spread; fees 0.045% to open "
+               "and to close on crypto",
+               "Minimum position $100 ($300 on forex); collateral stays in your Base wallet "
+               "between trades",
+               "Not available in the US")),
 }
 
 # Routing tie-break when costs are equal: Hyperliquid has the widest list and
 # one margin pool across HIP-3 DEXs (brief 3.4 step 1).
-PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3, "perpl": 4, "arcus": 5, "risex": 6}
+PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3, "perpl": 4, "arcus": 5, "risex": 6, "veranta": 7}
 
 
 def open_to(venue: str, user: dict) -> bool:

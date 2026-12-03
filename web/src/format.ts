@@ -38,4 +38,5 @@ export const VENUE_COLORS: Record<string, string> = {
   pacifica: "var(--v-pacifica)", aster: "var(--v-aster)", perpl: "var(--v-perpl)",
   arcus: "var(--v-arcus)",
   risex: "var(--v-risex)",
+  veranta: "var(--v-veranta)",
 };

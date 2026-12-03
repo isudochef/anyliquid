@@ -25,7 +25,7 @@ BOOK_TTL_S = 1.5
 # collateral for USDT perps in multi-asset mode, so only USDT-settled markets.
 SETTLE_OK = {"hyperliquid": {"USDC"}, "lighter": {"USDC"}, "pacifica": {"USDC"},
              "aster": {"USDT"}, "perpl": {"AUSD"},
-             "arcus": {"USDG"}, "risex": {"USDC"}}
+             "arcus": {"USDG"}, "risex": {"USDC"}, "veranta": {"USDC"}}
 
 
 @dataclass

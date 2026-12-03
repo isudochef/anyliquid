@@ -24,7 +24,8 @@ from .venues.registry import PREFERENCE, VENUES, open_to
 
 ONBOARD_ETA_S = {"hyperliquid": 3, "lighter": 15, "pacifica": 3, "aster": 3, "perpl": 3,
                  "arcus": 20,
-                 "risex": 20}                       # + an invite code the first time
+                 "risex": 20,
+                 "veranta": 25}                       # + an invite code the first time
 
 
 @dataclass
@@ -181,7 +182,7 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
 
 # Venues whose tickers are matched to other venues' assets by name only: a
 # market priced far from the rest is a different instrument (or a broken feed).
-PRICE_CHECKED = {"arcus", "risex"}
+PRICE_CHECKED = {"arcus", "risex", "veranta"}
 PRICE_TOLERANCE = 0.2
 
 

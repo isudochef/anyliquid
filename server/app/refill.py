@@ -24,7 +24,7 @@ import httpx
 
 from . import cash, gasless, rails
 from .config import ARB_USDC, ARBITRUM_CHAIN_ID, settings
-from .evm_chain import BSC, MONAD, ROBINHOOD
+from .evm_chain import BASE, BSC, MONAD, ROBINHOOD
 
 log = logging.getLogger("refill")
 
@@ -40,6 +40,7 @@ TARGETS = {
     "MON": (3.0, 0.25),        # a Perpl drip is 0.2 MON (~$0.002)
     "BNB": (0.0002, 0.50),     # an Aster BSC exit drip is 0.00002 BNB
     "RH_ETH": (0.0001, 0.50),  # an Arcus exit drip is 0.00002 ETH on Robinhood Chain
+    "BASE_ETH": (0.00005, 0.50),  # a Veranta setup / exit drip is 0.00001 ETH on Base
     "SOL": (0.012, 1.50),      # first-deposit top-up 0.003 SOL + fees
 }
 
@@ -67,14 +68,15 @@ async def _usdc(addr: str) -> float:
 async def balances() -> dict:
     r = gasless.relayer()
     sponsor = _sponsor()
-    eth, usdc, mon, bnb, rh, sol = await asyncio.gather(
+    eth, usdc, mon, bnb, rh, base, sol = await asyncio.gather(
         r.eth_balance(), _usdc(r.address), MONAD.native_balance(r.address),
         BSC.native_balance(r.address), ROBINHOOD.native_balance(r.address),
+        BASE.native_balance(r.address),
         _sol_balance(sponsor) if sponsor else asyncio.sleep(0, None),
         return_exceptions=True)
     ok = lambda v: None if isinstance(v, Exception) else v
     return {"ETH": ok(eth), "USDC": ok(usdc), "MON": ok(mon), "BNB": ok(bnb), "RH_ETH": ok(rh),
-            "SOL": ok(sol)}
+            "BASE_ETH": ok(base), "SOL": ok(sol)}
 
 
 async def _bridge(origin_currency: str, amount_units: int, dest_chain: int, dest_currency: str,
@@ -127,6 +129,7 @@ async def tick() -> dict:
     sponsor = _sponsor()
     dests = {"MON": (MONAD.chain_id, NATIVE, r.address), "BNB": (BSC.chain_id, NATIVE, r.address),
              "RH_ETH": (ROBINHOOD.chain_id, NATIVE, r.address),
+             "BASE_ETH": (BASE.chain_id, NATIVE, r.address),
              "SOL": (SOLANA_CHAIN_ID, SOL_NATIVE, sponsor)}
     for sym, (floor, usd) in TARGETS.items():
         have, (chain, cur, to) = bal.get(sym), dests[sym]
