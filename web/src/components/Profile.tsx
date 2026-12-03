@@ -33,7 +33,8 @@ export function Profile({ cfg, address, email, pf, tick, busy, me, onMe, onOpenA
     const hold = c.length ? c.reduce((s, x) => s + (x.closed_at - x.opened_at), 0) / c.length : null;
     return { hold, trades: hist?.trades.filter(t => t.status === "filled").length ?? 0 };
   }, [hist]);
-  const onExchanges = pf ? pf.venue_equity + pf.in_transit : 0;
+  const parkedTotal = Object.values(pf?.parked ?? {}).reduce((s, x) => s + x, 0);
+  const onExchanges = pf ? pf.venue_equity + pf.in_transit + parkedTotal : 0;
 
   return (
     <div className="screen profile">
@@ -249,7 +250,9 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
     onSweep: () => void; onWithdraw: (v: string) => void }) {
   const [details, setDetails] = useState(false);
   const venues = pf ? Object.values(pf.venues).filter(v => v.exists || v.equity > 0) : [];
-  const sweepable = venues.reduce((s, v) => s + Math.max(0, v.free - 1.5), 0);
+  const parked = Object.entries(pf?.parked ?? {}).filter(([, x]) => x >= 0.01);
+  const sweepable = venues.reduce((s, v) => s + Math.max(0, v.free - 1.5), 0)
+    + parked.reduce((s, [, x]) => s + (x >= 1 ? x : 0), 0);
   return (
     <Sheet title="Your money" onClose={onClose} tall>
       <div className="money-rows">
@@ -262,6 +265,16 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
             <b>{usd(v.equity)}</b>
             {v.free > 1.5 && <button className="row-act" disabled={busy} onClick={() => onWithdraw(v.venue)}>Move to cash</button>}
           </div>))}
+        {parked.map(([id, amt]) => {
+          const vi = cfg.venues.find(x => x.id === id);
+          return (
+            <div key={id + "-parked"} className="money-row">
+              <span className="vlogo sm"><VenueIcon venue={id} size={22} /></span>
+              <span>{vi?.chain ?? "Wallet"} wallet<em className="muted">waiting to reach {vi?.name ?? id}</em></span>
+              <b>{usd(amt)}</b>
+              {amt >= 1 && <button className="row-act" disabled={busy} onClick={() => onWithdraw(id)}>Move to cash</button>}
+            </div>);
+        })}
       </div>
       <p className="sheet-fine left">Money you trade with sits in your own account on each exchange. Free money there can move back to cash any time.</p>
       {sweepable > 0 && <Button disabled={busy} onClick={onSweep}>Move {usd(sweepable)} to cash</Button>}

@@ -63,6 +63,8 @@ export type Me = { username: string | null; avatar: string | null };
 
 export type Portfolio = { cash: number; spendable: number; in_transit: number; transfers: Transfer[];
   equity: number; venue_equity: number; upnl: number;
+  /** Money one hop from a venue, e.g. USDC in the Solana wallet after a Pacifica deposit stopped halfway. */
+  parked?: Record<string, number>;
   venues: Record<string, VenueState>; positions: Position[]; pending_jobs: Job[] };
 export type Rail = { rail: string; label: string; eta_s: number; send: number; receive: number;
   fee: number; activation_fee: number; source: string };

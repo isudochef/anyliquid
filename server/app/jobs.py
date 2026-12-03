@@ -352,6 +352,32 @@ class JobRunner:
                 "notional": fill.size * fill.avg_px, "side": "long" if side == "sell" else "short"}
 
     # ==== withdraw (sweep free collateral back to cash) ===================
+    async def _withdraw_parked(self, j: Job, v: str, moved: list, failed: list) -> None:
+        drv = self.acc.driver(v) if settings.live else None
+        if not drv or not hasattr(drv, "withdraw_parked"):
+            return
+        parked = await drv.parked(j.user, max_age_s=0)
+        if parked < 1:
+            return
+        user, cfg = j.user, VENUES[v]
+        s = j.step(f"withdraw_{v}_wallet", f"Move ${parked:,.2f} from your {cfg.chain} wallet", 30)
+        before_cash = await self.acc.cash(user)
+        fee = 0.05
+        move_id = cash.open_move(user["id"], v, "cash", parked, fee, f"{v}_wallet_exit", j.id,
+                                 receive=parked - fee, cash_before=before_cash)
+        ctx = FundCtx(move_id, None, parked - fee, 0.0, before_cash)
+        j.start(s, f"Fee ~${fee:.2f}")
+        try:
+            detail = await drv.withdraw_parked(j, user, ctx)
+            j.done(s, detail)
+            moved.append({"venue": v, "amount": parked, "fee": fee, "received": ctx.receive})
+        except (DepositFailed, JobFailed) as e:
+            if not cash.move_sent(move_id):
+                cash.update_move(move_id, "cancelled")
+            s["status"], s["detail"] = "failed", str(e)
+            j.save()
+            failed.append(v)
+
     async def _withdraw(self, j: Job) -> dict:
         user = j.user
         venues = [j.params["venue"]] if j.params.get("venue") else self.acc.venues()
@@ -362,6 +388,8 @@ class JobRunner:
             pq = await rails.pull_quote(v, max(st.free, 1.0))
             send = round(st.free - 0.01 - pq["fee_on_top"] - cash.venue_held(user["id"], v), 2)
             if send <= pq["fee_in"] + 0.5:
+                # nothing on the venue, but money may be stuck one hop before it
+                await self._withdraw_parked(j, v, moved, failed)
                 continue
             s = j.step(f"withdraw_{v}", f"Withdraw ${send:,.2f} from {cfg.name}", pq["eta_s"])
             try:

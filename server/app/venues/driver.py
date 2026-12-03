@@ -80,7 +80,7 @@ class VenueDriver:
     def _make_trader(self, user: dict):
         raise NotImplementedError
 
-    async def parked(self, user: dict) -> float:
+    async def parked(self, user: dict, max_age_s: float = 30) -> float:
         """USDC already one hop from this venue (e.g. in the user's Solana
         wallet after a Pacifica deposit stopped halfway). deposit() uses it
         before moving new cash, so the router counts it as funding."""

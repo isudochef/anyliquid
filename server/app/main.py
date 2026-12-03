@@ -282,10 +282,19 @@ async def portfolio(user=Depends(auth.current_user)):
     transit = cash.in_transit(user["id"])
     venue_equity = sum(s.equity for s in states.values())
     positions = [p.to_dict() for s in states.values() for p in s.positions]
-    _snapshot(user["id"], cash_bal + transit + venue_equity)
+    # money one hop from a venue (e.g. USDC in the Solana wallet after a Pacifica
+    # deposit stopped halfway): the user's, so it counts, and Move to cash recovers it
+    parked = {}
+    if settings.live:
+        got = await asyncio.gather(*(acc.driver(v).parked(user) for v in states), return_exceptions=True)
+        parked = {v: round(x, 6) for v, x in zip(states, got)
+                  if not isinstance(x, Exception) and x >= 0.01}
+    parked_total = sum(parked.values())
+    _snapshot(user["id"], cash_bal + transit + venue_equity + parked_total)
     return {"cash": cash_bal, "spendable": max(0.0, cash_bal - cash.reserved(user["id"])),
             "in_transit": transit, "transfers": cash.pending_moves(user["id"]),
-            "equity": cash_bal + transit + venue_equity, "venue_equity": venue_equity,
+            "equity": cash_bal + transit + venue_equity + parked_total, "venue_equity": venue_equity,
+            "parked": parked,
             "upnl": sum(p["upnl"] for p in positions),
             "venues": {v: {**s.to_dict(), "name": VENUES[v].name,
                            "status": db.venue_account(user["id"], v)["status"]}

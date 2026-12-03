@@ -340,13 +340,21 @@ class PacificaDriver(VenueDriver):
                                 agent_key_enc=encrypt(base58.b58encode(bytes(agent)).decode()))
         self._traders.pop(user["id"], None)
 
-    async def parked(self, user) -> float:
+    async def parked(self, user, max_age_s: float = 30) -> float:
+        """USDC sitting in the user's Solana wallet (cached briefly: the
+        portfolio polls every few seconds and the public RPC rate-limits)."""
         if not user.get("solana_address"):
             return 0.0
+        cache = self.__dict__.setdefault("_parked", {})
+        hit = cache.get(user["id"])
+        if hit and time.time() - hit[0] < max_age_s:
+            return hit[1]
         try:
-            return await usdc_balance(Pubkey.from_string(self._owner(user)))
+            v = await usdc_balance(Pubkey.from_string(self._owner(user)))
         except Exception:
-            return 0.0
+            return hit[1] if hit else 0.0
+        cache[user["id"]] = (time.time(), v)
+        return v
 
     async def deposit(self, job, user, q, ctx: FundCtx):
         owner = Pubkey.from_string(self._owner(user))
@@ -413,8 +421,24 @@ class PacificaDriver(VenueDriver):
                 raise DepositFailed("Pacifica hasn't paid out to your Solana wallet yet; it will "
                                     "land there")
             await asyncio.sleep(2)
+        ctx.note(pacifica_paid_s=round(time.time() - t0, 1))
+        return await self._solana_to_cash(job, user, owner, have, ctx, t0)
+
+    async def withdraw_parked(self, job, user, ctx: FundCtx) -> str:
+        """USDC left in the user's Solana wallet (a deposit that stopped after
+        Relay) -> their Arbitrum cash. No Pacifica account or fee involved."""
+        owner = Pubkey.from_string(self._owner(user))
+        have = await usdc_balance(owner)
+        if have < 1:
+            raise DepositFailed(f"${have:,.2f} USDC in your Solana wallet: too little to move")
+        return await self._solana_to_cash(job, user, owner, have, ctx, time.time())
+
+    async def _solana_to_cash(self, job, user, owner: Pubkey, have: float, ctx: FundCtx,
+                              t0: float) -> str:
+        """Everything in the Solana wallet -> Relay -> Arbitrum cash, one
+        sponsored Solana transaction signed by the user."""
         units = int(have * 1e6)
-        ctx.note(solana_usdc=have, pacifica_paid_s=round(time.time() - t0, 1))
+        ctx.note(solana_usdc=have)
         try:
             await ensure_sol(owner)              # precaution only: the sponsor pays the fee
         except Exception as e:
