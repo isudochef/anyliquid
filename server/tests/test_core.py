@@ -586,3 +586,18 @@ def test_veranta_onboarding_txs_and_intent_gate():
                        "liquidationPrice": "16800000000000", "coinExposure": "0"}])[0]
     assert t["collateral"] == 9.955 and t["leverage"] == 10 and t["open"] == 1540 and not t["long"]
     assert abs(t["size"] - 9.955 * 10 / 1540) < 1e-12 and t["liq"] == 1680
+
+
+def test_plan_pulls_covers_a_small_shortfall(monkeypatch):
+    from app import router
+    async def pq(v, amount):
+        fee = {"hyperliquid": 0.003, "lighter": 0.02}[v]
+        return {"venue": v, "name": v, "fee_in": fee, "fee_on_top": 1.0 if v == "lighter" else 0.0,
+                "fee": fee + (1.0 if v == "lighter" else 0.0), "eta_s": 10, "source": "model"}
+    monkeypatch.setattr(router.rails, "pull_quote", pq)
+    # $0.20 short with $2.67 on Hyperliquid: pull $1 from it instead of refusing
+    pulls, missing = asyncio.run(router.plan_pulls(0.20, {"hyperliquid": 2.66}))
+    assert missing == 0 and pulls[0]["venue"] == "hyperliquid" and pulls[0]["send"] == 1.0
+    # only Lighter (its $1 fee on a $1 pull) is not worth it
+    pulls, missing = asyncio.run(router.plan_pulls(0.20, {"lighter": 1.5}))
+    assert not pulls and missing == 0.20

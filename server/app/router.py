@@ -196,6 +196,7 @@ def _off_price(acc: Accounts, asset: str, venue: str, mark: float) -> bool:
 
 
 PULL_MARGIN = 0.01      # leave cents on the source venue; round pulls up a little
+MIN_PULL = 1.0          # smallest exit worth sending when cash is only a little short
 
 
 async def plan_pulls(extra: float, pullable: dict[str, float]) -> tuple[list[dict], float]:
@@ -208,9 +209,14 @@ async def plan_pulls(extra: float, pullable: dict[str, float]) -> tuple[list[dic
             break
         avail = pullable[pq["venue"]] - pq["fee_on_top"]      # e.g. Lighter's $1 comes on top
         want = extra + pq["fee_in"] + PULL_MARGIN
-        send = round(min(avail, want), 2)
-        if send - pq["fee_in"] <= 0.5:       # not worth an exit
+        # a few cents short still needs a real exit: move at least MIN_PULL (the
+        # rest just lands in cash) rather than declaring the trade unaffordable
+        send = round(min(avail, max(want, MIN_PULL)), 2)
+        if send - pq["fee_in"] <= 0.05:
             continue
+        if pq["fee"] > 0.25 and pq["fee"] > (send - pq["fee_in"]) * 0.5:
+            continue                         # the exit would cost more than half of what it brings
+        want = max(want, send)
         fee_in = pq["fee_in"] * send / max(want, 1e-9)
         receive = send - fee_in
         pulls.append({**pq, "send": send, "fee_in": round(fee_in, 6),
