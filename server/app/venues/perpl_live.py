@@ -36,6 +36,7 @@ from .driver import DepositFailed, FundCtx, VenueDriver
 
 log = logging.getLogger("perpl")
 ORDER_WAIT_S = 25
+FILL_PRICE_WAIT_S = 45     # position already shows the fill: wait this long for the price
 
 
 async def onchain_account(address: str) -> tuple[int, float, float]:
@@ -109,8 +110,9 @@ class PerplTrader:
                 return Fill(False, error="no Perpl account yet: deposit first")
             if not acc.get("fw", True):
                 return Fill(False, error="order forwarding is off on this Perpl account")
+            before = next((p for p in await self.positions() if p["mkt"] == m["id"]), None)
             if reduce_only:
-                pos = next((p for p in await self.positions() if p["mkt"] == m["id"]), None)
+                pos = before
                 if not pos:
                     return Fill(False, error="no Perpl position to close")
                 held = P.scale_sz(m, pos["s"])
@@ -148,13 +150,36 @@ class PerplTrader:
         if top.get("code") or st.get("code"):
             return Fill(False, error=f"Perpl refused the order: {st.get('error') or top.get('error')}",
                         raw={"spec": spec, "res": res})
+        # Perpl's order history can trail the fill by 30 s or more; its positions
+        # feed is quicker. Watch both: once the position shows the change, the
+        # order filled, and we only wait (longer) for its exact price.
+        def signed_size(p):
+            return 0 if not p else (p["s"] if p["sd"] == 1 else -p["s"])
+        want = size if kind in (P.OPEN_LONG, P.CLOSE_SHORT) else -size
+        start = signed_size(before)
         deadline = time.time() + ORDER_WAIT_S
-        o = None
+        o, moved, n = None, False, 0
         while time.time() < deadline:
             await asyncio.sleep(0.6)
             o = await self.order_by_rq(rq)
             if o and o.get("st") in P.FINAL:
                 break
+            n += 1
+            if not moved and n % 3 == 0:
+                now = next((p for p in await self.positions() if p["mkt"] == m["id"]), None)
+                if abs(signed_size(now) - start - want) <= max(1, abs(want) * 0.01):
+                    moved = True
+                    deadline = time.time() + FILL_PRICE_WAIT_S
+        if (not o or o.get("st") not in P.FINAL) and moved:
+            log.warning("perpl rq %s: position changed but order history hasn't caught up", rq)
+            try:                                  # approximate price: the book's mid right now
+                b = await self.src.fetch_order_book(vm.symbol, 1)
+                px = (b["bids"][0][0] + b["asks"][0][0]) / 2
+            except Exception:
+                px = P.scale_px(m, before["ep"]) if before else 0.0
+            return Fill(True, P.scale_sz(m, size), px, 0.0, 0.0, ref=f"rq:{rq}",
+                        raw={"spec": spec, "approx_price": True,
+                             "note": "filled per Perpl positions; order history lagging"})
         if not o or o.get("st") not in P.FINAL:
             return Fill(False, error="Perpl hasn't confirmed the order yet; check Positions in a "
                                      "moment", ref=f"rq:{rq}", raw={"spec": spec, "order": o})
