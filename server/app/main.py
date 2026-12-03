@@ -287,8 +287,13 @@ async def portfolio(user=Depends(auth.current_user)):
     parked = {}
     if settings.live:
         got = await asyncio.gather(*(acc.driver(v).parked(user) for v in states), return_exceptions=True)
-        parked = {v: round(x, 6) for v, x in zip(states, got)
-                  if not isinstance(x, Exception) and x >= 0.01}
+        # a deposit on its way already counts as in transit: don't count it twice
+        moving = {}
+        for m in cash.pending_moves(user["id"]):
+            if m["meta"].get("sent") and m["dst"] in states:
+                moving[m["dst"]] = moving.get(m["dst"], 0.0) + m["meta"].get("receive", m["amount"] - m["fee"])
+        parked = {v: round(x - moving.get(v, 0.0), 6) for v, x in zip(states, got)
+                  if not isinstance(x, Exception) and x - moving.get(v, 0.0) >= 0.01}
     parked_total = sum(parked.values())
     _snapshot(user["id"], cash_bal + transit + venue_equity + parked_total)
     return {"cash": cash_bal, "spendable": max(0.0, cash_bal - cash.reserved(user["id"])),

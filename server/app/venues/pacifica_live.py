@@ -351,8 +351,8 @@ class PacificaDriver(VenueDriver):
             return hit[1]
         try:
             v = await usdc_balance(Pubkey.from_string(self._owner(user)))
-        except Exception:
-            return hit[1] if hit else 0.0
+        except Exception:                 # RPC hiccup: last value, but never a stale one
+            return hit[1] if hit and time.time() - hit[0] < 60 else 0.0
         cache[user["id"]] = (time.time(), v)
         return v
 
@@ -392,6 +392,7 @@ class PacificaDriver(VenueDriver):
             "id": "pacifica_deposit", "kind": "solana_transaction", "transaction_b64": tx_b64,
             "label": f"Deposit ${amount:,.2f} into Pacifica"}]})
         sig = await finish_and_send(res["pacifica_deposit"], owner, bh)
+        self.forget_parked(user)
         ctx.note(solana_deposit_sig=sig, deposited=amount)
         await self.wait_credit(user, ctx, timeout_s=180)
 
@@ -433,10 +434,22 @@ class PacificaDriver(VenueDriver):
             raise DepositFailed(f"${have:,.2f} USDC in your Solana wallet: too little to move")
         return await self._solana_to_cash(job, user, owner, have, ctx, time.time())
 
+    def forget_parked(self, user) -> None:
+        """The Solana wallet's USDC just changed: drop the cached balance so the
+        portfolio never counts the same dollars there and in cash/Pacifica."""
+        self.__dict__.get("_parked", {}).pop(user["id"], None)
+
     async def _solana_to_cash(self, job, user, owner: Pubkey, have: float, ctx: FundCtx,
                               t0: float) -> str:
         """Everything in the Solana wallet -> Relay -> Arbitrum cash, one
         sponsored Solana transaction signed by the user."""
+        try:
+            return await self._solana_to_cash_inner(job, user, owner, have, ctx, t0)
+        finally:
+            self.forget_parked(user)
+
+    async def _solana_to_cash_inner(self, job, user, owner: Pubkey, have: float, ctx: FundCtx,
+                                    t0: float) -> str:
         units = int(have * 1e6)
         ctx.note(solana_usdc=have)
         try:
