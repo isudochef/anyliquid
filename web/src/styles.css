@@ -457,6 +457,8 @@ td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap
 .job-sub { color: var(--muted); font-size: 17px; margin-top: 8px; }
 .job-status { color: #b3b4be; font-size: 17px; margin: 12px 0 8px; min-height: 24px; }
 .job-err { color: var(--down); font-size: 16px; line-height: 1.5; margin: 12px 0 0; }
+.job-venue { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.job-venue .vicon { border-radius: 50%; }
 .job-ask { display: flex; flex-direction: column; gap: 10px; width: 100%; margin: 12px 0 4px; text-align: left; }
 .job-ask-label { font-weight: 600; font-size: 17px; }
 .job-ask input { width: 100%; box-sizing: border-box; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line);

@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, type Action, type Config, type Job } from "../api";
 import { px, signedUsd, usd } from "../format";
-import { AssetAvatar, Ic } from "./Icons";
+import { AssetAvatar, Ic, VenueIcon } from "./Icons";
 import { Button, Spinner } from "./ui";
 
 export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDismiss: () => void }) {
@@ -19,12 +19,17 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
   const sideWord = p.side === "buy" ? "Long" : p.side === "sell" ? "Short" : r.side === "long" ? "Long" : r.side === "short" ? "Short" : "";
 
   let title = "", sub: React.ReactNode = null;
+  const onVenue = (id?: string) => id ? <span className="job-venue">on <VenueIcon venue={id} size={18} /> {venue(id)}</span> : null;
   if (job.kind === "trade") {
-    title = done ? `${sideWord} ${asset} opened` : failed ? "Order didn't go through" : `Opening ${sideWord.toLowerCase()} ${asset}`;
-    if (done) sub = <>{usd(r.notional)} at {px(r.avg_px)} · {Math.round(p.leverage)}x on {venue(r.venue ?? p.venue)}</>;
+    const lev = p.leverage ? `${Math.round(p.leverage)}x ` : "";
+    title = done ? `${sideWord} ${asset} opened` : failed ? "Order didn't go through"
+      : `Opening ${lev}${sideWord.toLowerCase()} ${asset}`;
+    if (done) sub = <>{usd(r.notional)} at {px(r.avg_px)} · {Math.round(p.leverage)}x {onVenue(r.venue ?? p.venue)}</>;
+    else sub = onVenue(p.venue);
   } else if (job.kind === "close") {
     title = done ? `${asset} closed` : failed ? "Couldn't close" : `Closing ${asset}`;
-    if (done) sub = <>{r.size ? `${usd(r.notional ?? r.size * r.avg_px)} at ${px(r.avg_px)}` : ""} on {venue(r.venue ?? p.venue)}</>;
+    sub = done ? <>{r.size ? `${usd(r.notional ?? r.size * r.avg_px)} at ${px(r.avg_px)} ` : ""}{onVenue(r.venue ?? p.venue)}</>
+      : onVenue(p.venue);
   } else {
     title = done ? "Back in your cash" : failed ? "Transfer didn't finish" : "Moving money to cash";
   }
