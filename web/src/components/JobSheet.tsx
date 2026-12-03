@@ -9,6 +9,7 @@ import { Button, Spinner } from "./ui";
 
 export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDismiss: () => void }) {
   const [details, setDetails] = useState(false);
+  const [mini, setMini] = useState(false);       // tucked into a bar while it runs
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, []);
   const p = job.params ?? {}, r = job.result ?? {};
@@ -41,10 +42,36 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
     if (!done) return;
     const t = setTimeout(onDismiss, 8000); return () => clearTimeout(t);
   }, [done]);
+  // come back up when it needs the user or has an outcome
+  useEffect(() => { if (asking || done || failed) setMini(false); }, [!!asking, done, failed]);
+
+  // swipe: down on the sheet tucks it away, up on the bar brings it back
+  const [y0, setY0] = useState<number | null>(null);
+  const swipe = (dir: "up" | "down", act: () => void) => ({
+    onTouchStart: (e: React.TouchEvent) => setY0(e.touches[0].clientY),
+    onTouchEnd: (e: React.TouchEvent) => {
+      if (y0 == null) return;
+      const dy = e.changedTouches[0].clientY - y0;
+      if ((dir === "down" && dy > 50) || (dir === "up" && dy < -30)) act();
+      setY0(null);
+    },
+  });
+  const inFlight = !done && !failed;
+
+  if (mini && inFlight) return (
+    <button className="job-mini" onClick={() => setMini(false)} {...swipe("up", () => setMini(false))}
+      aria-label="Show progress">
+      <span className="job-mini-art">{asset ? <AssetAvatar asset={asset} venues={[]} size={34} />
+        : <span className="cash-ic sm"><Ic.dollar size={18} /></span>}</span>
+      <span className="job-mini-text"><b>{title}</b><span className="muted">{status}</span></span>
+      <Spinner size={20} />
+    </button>
+  );
 
   return (
-    <div className="sheet-backdrop soft" onClick={done || failed ? onDismiss : undefined}>
-      <div className="bsheet job" onClick={e => e.stopPropagation()} role="status">
+    <div className="sheet-backdrop soft" onClick={inFlight ? () => setMini(true) : onDismiss}>
+      <div className="bsheet job" onClick={e => e.stopPropagation()} role="status"
+        {...(inFlight ? swipe("down", () => setMini(true)) : {})}>
         <div className="grabber top" />
         <div className="job-art">
           {asset ? <AssetAvatar asset={asset} venues={[]} size={72} /> : <span className="cash-ic lg"><Ic.dollar size={34} /></span>}

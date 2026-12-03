@@ -457,6 +457,16 @@ td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap
 .job-sub { color: var(--muted); font-size: 17px; margin-top: 8px; }
 .job-status { color: #b3b4be; font-size: 17px; margin: 12px 0 8px; min-height: 24px; }
 .job-err { color: var(--down); font-size: 16px; line-height: 1.5; margin: 12px 0 0; }
+/* a running trade tucked away: a bar above the dock, tap or swipe up to reopen */
+.job-mini { position: fixed; left: 50%; transform: translateX(-50%); bottom: 92px; z-index: 25;
+  width: min(calc(100% - 32px), calc(var(--col) - 32px)); display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px 10px 10px; border-radius: 20px; text-align: left; color: var(--text);
+  background: rgba(24, 24, 32, .92); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 10px 40px rgba(0, 0, 0, .5); animation: fade .2s; }
+.job-mini-art { flex: none; display: grid; }
+.job-mini-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.job-mini-text b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-mini-text .muted { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-venue { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
 .job-venue .vicon { border-radius: 50%; }
 .job-ask { display: flex; flex-direction: column; gap: 10px; width: 100%; margin: 12px 0 4px; text-align: left; }
