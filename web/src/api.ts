@@ -25,6 +25,9 @@ const tokenExp = (t: string) => {
 export const sessionFor = (t: string, address: string, email: string | null,
   solana_address: string | null): Session => ({ token: t, address, email, solana_address, exp: tokenExp(t) });
 
+/** Move to cash: fee in USD and seconds, from our own past moves when we have them. */
+export type ExitEst = { fee: number; eta_s: number; source: "history" | "estimate"; samples: number };
+
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -65,6 +68,8 @@ export type Portfolio = { cash: number; spendable: number; in_transit: number; t
   equity: number; venue_equity: number; upnl: number;
   /** Money one hop from a venue, e.g. USDC in the Solana wallet after a Pacifica deposit stopped halfway. */
   parked?: Record<string, number>;
+  exits?: Record<string, ExitEst>;
+  parked_exits?: Record<string, ExitEst>;
   venues: Record<string, VenueState>; positions: Position[]; pending_jobs: Job[] };
 export type Rail = { rail: string; label: string; eta_s: number; send: number; receive: number;
   fee: number; activation_fee: number; source: string };

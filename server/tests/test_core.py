@@ -624,3 +624,21 @@ def test_katana_formats_and_signing():
     calls = K.deposit_calls("0x" + "11" * 20, 10_000_000)
     assert calls[0]["to"] == K.VBUSDC and calls[1]["to"] == K.EXCHANGE
     assert calls[1]["data"].startswith(K.DEPOSIT_SEL) and calls[1]["data"].endswith("11" * 20)
+
+
+def test_exit_estimate_uses_own_history():
+    from app.db import db
+    rails._eta_hist.clear()
+    # no history yet: the venue's estimate
+    e = asyncio.run(rails.exit_estimate("aster", 10))
+    assert e["source"] == "estimate" and e["eta_s"] == 300 and e["fee"] == 0.51
+    for d in (10, 20, 13):
+        db.x("INSERT INTO moves(user_id,src,dst,amount,fee,rail,status,created_at,done_at) "
+             "VALUES (1,'aster','cash',10,0.51,'aster_exit','done',?,?)", (1000.0, 1000.0 + d))
+    db.x("INSERT INTO moves(user_id,src,dst,amount,fee,rail,status,created_at,done_at) "
+         "VALUES (1,'aster','cash',10,0.51,'aster_exit','cancelled',1000,1999)")
+    rails._eta_hist.clear()
+    e = asyncio.run(rails.exit_estimate("aster", 10))
+    assert e["source"] == "history" and e["eta_s"] == 13 and e["samples"] == 3
+    p = asyncio.run(rails.exit_estimate("pacifica", 10, parked=True))
+    assert p["fee"] == 0.05

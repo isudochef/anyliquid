@@ -153,6 +153,39 @@ async def pull_quote(venue: str, amount: float) -> dict:
             "fee": round(fee + v.exit_fee_on_top, 6), "eta_s": eta, "source": source}
 
 
+_eta_hist: dict[str, tuple[float, float | None, int]] = {}
+
+
+def observed_eta(rails_: tuple[str, ...]) -> tuple[float | None, int]:
+    """Median seconds our own completed moves on these rails took (last 20,
+    all users), and how many there were. Cached 5 minutes."""
+    key = ",".join(rails_)
+    hit = _eta_hist.get(key)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1], hit[2]
+    from .db import db
+    rows = db.q(f"SELECT done_at - created_at AS d FROM moves WHERE status='done' AND done_at IS NOT NULL "
+                f"AND rail IN ({','.join('?' * len(rails_))}) ORDER BY id DESC LIMIT 20", rails_)
+    ds = sorted(r["d"] for r in rows if r["d"] and r["d"] > 0)
+    med = ds[len(ds) // 2] if ds else None
+    _eta_hist[key] = (time.time(), med, len(ds))
+    return med, len(ds)
+
+
+async def exit_estimate(venue: str, amount: float, parked: bool = False) -> dict:
+    """What Move to cash costs and how long it takes, for the amount shown.
+    Fee: the same quote the withdrawal uses. Time: our own history when we
+    have at least 2 moves, else the venue's estimate."""
+    if parked:                       # wallet one hop from the venue -> cash (jobs._withdraw_parked)
+        fee, est, rails_ = 0.05, 15.0, (f"{venue}_wallet_exit",)
+    else:
+        pq = await pull_quote(venue, max(amount, 1.0))
+        fee, est, rails_ = pq["fee"], pq["eta_s"], (f"{venue}_exit",)
+    med, n = observed_eta(rails_)
+    return {"fee": round(fee, 4), "eta_s": round(med if n >= 2 else est),
+            "source": "history" if n >= 2 else "estimate", "samples": n}
+
+
 async def _relay_cost(venue: str, amount: float) -> tuple[float, float] | None:
     """(fee_usd, eta_s) for an amount, from a cached live Relay quote."""
     bucket = round(amount, -1) or 10

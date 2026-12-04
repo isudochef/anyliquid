@@ -3,8 +3,8 @@
 // as bottom sheets from here.
 import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, type Config, type History, type Me, type Portfolio } from "../api";
-import { signedUsd, usd } from "../format";
+import { api, type Config, type ExitEst, type History, type Me, type Portfolio } from "../api";
+import { eta, signedUsd, usd } from "../format";
 import { Balance } from "./Home";
 import { Ic, VenueIcon } from "./Icons";
 import { Button, IconButton, OptionCard, ProfileAvatar, Segmented, Sheet, handleFor, useCopy } from "./ui";
@@ -251,6 +251,11 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
   const [details, setDetails] = useState(false);
   const venues = pf ? Object.values(pf.venues).filter(v => v.exists || v.equity > 0) : [];
   const parked = Object.entries(pf?.parked ?? {}).filter(([, x]) => x >= 0.01);
+  const exitTxt = (e?: ExitEst) => e ? `${e.fee < 0.005 ? "<$0.01" : usd(e.fee)} fee · ${eta(e.eta_s)} to cash` : null;
+  const exitList = [...venues.filter(v => v.free > 1.5).map(v => pf?.exits?.[v.venue]),
+    ...parked.filter(([, x]) => x >= 1).map(([id]) => pf?.parked_exits?.[id])].filter(Boolean) as ExitEst[];
+  const sweepFee = exitList.reduce((s, e) => s + e.fee, 0);
+  const sweepEta = exitList.reduce((m, e) => m + e.eta_s, 0);   // the sweep runs one exchange at a time
   const sweepable = venues.reduce((s, v) => s + Math.max(0, v.free - 1.5), 0)
     + parked.reduce((s, [, x]) => s + (x >= 1 ? x : 0), 0);
   return (
@@ -261,7 +266,8 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
         {venues.map(v => (
           <div key={v.venue} className="money-row">
             <span className="vlogo sm"><VenueIcon venue={v.venue} size={22} /></span>
-            <span>{v.name}<em className="muted">{v.free > 0.005 ? `${usd(v.free)} free` : "in use"}</em></span>
+            <span>{v.name}<em className="muted">{v.free > 0.005 ? `${usd(v.free)} free` : "in use"}</em>
+              {v.free > 1.5 && pf?.exits?.[v.venue] && <em className="muted exit-est">{exitTxt(pf.exits[v.venue])}</em>}</span>
             <b>{usd(v.equity)}</b>
             {v.free > 1.5 && <button className="row-act" disabled={busy} onClick={() => onWithdraw(v.venue)}>Move to cash</button>}
           </div>))}
@@ -270,7 +276,8 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
           return (
             <div key={id + "-parked"} className="money-row">
               <span className="vlogo sm"><VenueIcon venue={id} size={22} /></span>
-              <span>{vi?.chain ?? "Wallet"} wallet<em className="muted">waiting to reach {vi?.name ?? id}</em></span>
+              <span>{vi?.chain ?? "Wallet"} wallet<em className="muted">waiting to reach {vi?.name ?? id}</em>
+                {amt >= 1 && pf?.parked_exits?.[id] && <em className="muted exit-est">{exitTxt(pf.parked_exits[id])}</em>}</span>
               <b>{usd(amt)}</b>
               {amt >= 1 && <button className="row-act" disabled={busy} onClick={() => onWithdraw(id)}>Move to cash</button>}
             </div>);
@@ -278,6 +285,8 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
       </div>
       <p className="sheet-fine left">Money you trade with sits in your own account on each exchange. Free money there can move back to cash any time.</p>
       {sweepable > 0 && <Button disabled={busy} onClick={onSweep}>Move {usd(sweepable)} to cash</Button>}
+      {sweepable > 0 && exitList.length > 0 && <p className="sheet-fine">
+        About {sweepFee < 0.005 ? "<$0.01" : usd(sweepFee)} in fees · {eta(sweepEta)} total</p>}
       <button className="link-btn muted details-toggle" onClick={() => setDetails(d => !d)}>
         {details ? "Hide" : "Show"} transfers and orders <Ic.updown size={16} /></button>
       {details && <UnderTheHood pf={pf} cfg={cfg} tick={tick} onWithdraw={onWithdraw} />}

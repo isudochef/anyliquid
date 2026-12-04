@@ -431,6 +431,7 @@ td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap
 .money-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 14px; padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 17px; }
 .money-row > span:nth-child(2) { display: grid; gap: 2px; } .money-row em { font-style: normal; font-size: 14px; }
 .money-row b { font-weight: 600; }
+.money-row em.exit-est { font-size: 13px; }
 .money-row .row-act { grid-column: 2 / 4; justify-self: start; color: var(--accent); font-weight: 600; font-size: 15px; }
 .vlogo.sm { width: 40px; height: 40px; }
 .details-toggle { display: flex; margin: 16px auto 0; font-size: 15px; }

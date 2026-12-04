@@ -299,11 +299,21 @@ async def portfolio(user=Depends(auth.current_user)):
         parked = {v: round(x - moving.get(v, 0.0), 6) for v, x in zip(states, got)
                   if not isinstance(x, Exception) and x - moving.get(v, 0.0) >= 0.01}
     parked_total = sum(parked.values())
+    # what Move to cash would cost / take, per row on the money screen
+    exits, parked_exits = {}, {}
+    if settings.live:
+        keys = [(v, s.free, False) for v, s in states.items() if s.free > 1.5] + \
+               [(v, x, True) for v, x in parked.items() if x >= 1]
+        est = await asyncio.gather(*(rails.exit_estimate(v, a, p) for v, a, p in keys),
+                                   return_exceptions=True)
+        for (v, _, p), e in zip(keys, est):
+            if not isinstance(e, Exception):
+                (parked_exits if p else exits)[v] = e
     _snapshot(user["id"], cash_bal + transit + venue_equity + parked_total)
     return {"cash": cash_bal, "spendable": max(0.0, cash_bal - cash.reserved(user["id"])),
             "in_transit": transit, "transfers": cash.pending_moves(user["id"]),
             "equity": cash_bal + transit + venue_equity + parked_total, "venue_equity": venue_equity,
-            "parked": parked,
+            "parked": parked, "exits": exits, "parked_exits": parked_exits,
             "upnl": sum(p["upnl"] for p in positions),
             "venues": {v: {**s.to_dict(), "name": VENUES[v].name,
                            "status": db.venue_account(user["id"], v)["status"]}
