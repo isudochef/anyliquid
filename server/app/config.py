@@ -119,6 +119,14 @@ class Settings:
     veranta_data: str = os.environ.get("VERANTA_DATA", "https://data.veranta.xyz")
     veranta_feed: str = os.environ.get("VERANTA_FEED", "https://feed-v3.veranta.xyz")
     base_rpc: str = os.environ.get("BASE_RPC", "https://mainnet.base.org")
+    # Katana Perps (Katana chain, vbUSDC). Needs our own API account's key and
+    # secret (Katana Perps web app -> API keys, scopes Read + Trade + Withdraw).
+    katana_api: str = os.environ.get("KATANA_API", "https://api-perps.katana.network")
+    katana_api_key: str = os.environ.get("KATANA_API_KEY", "").strip()
+    katana_api_secret: str = os.environ.get("KATANA_API_SECRET", "").strip()
+    katana_live: bool = _b("KATANA_LIVE", True)
+    katana_users: str = os.environ.get("KATANA_USERS", "1").strip()
+    katana_rpc: str = os.environ.get("KATANA_RPC", "https://rpc.katana.network")
     solana_rpc: str = os.environ.get("SOLANA_RPC", "https://api.mainnet-beta.solana.com")
     # base58 Solana keypair that pays Pacifica deposit tx fees (gas sponsorship)
     solana_fee_payer_key: str = os.environ.get("SOLANA_FEE_PAYER_KEY", "")

@@ -7,6 +7,7 @@ const VENUE_FILES: Record<string, string> = {
   arcus: "/venues/arcus.png",
   risex: "/venues/risex.png",
   veranta: "/venues/veranta.png",
+  katana: "/venues/katana.png",
 };
 
 /** Asset logo served by our API (resolved + cached server-side); letter badge if none. */

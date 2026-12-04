@@ -64,6 +64,9 @@ def _relay_dest(venue: str, recipient: str | None) -> tuple[int, str, str]:
     if venue == "perpl":                       # AUSD to the user's own Monad address
         from .venues.perpl_api import AUSD, CHAIN_ID
         return CHAIN_ID, AUSD, recipient or _DUMMY_EVM
+    if venue == "katana":                      # vbUSDC to the user's Katana address
+        from .venues.katana_api import CHAIN_ID, VBUSDC
+        return CHAIN_ID, VBUSDC, recipient or _DUMMY_EVM
     if venue == "veranta":                     # USDC to the user's own Base wallet
         from .venues.veranta_api import CHAIN_ID, USDC
         return CHAIN_ID, USDC, recipient or _DUMMY_EVM

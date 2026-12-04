@@ -601,3 +601,26 @@ def test_plan_pulls_covers_a_small_shortfall(monkeypatch):
     # only Lighter (its $1 fee on a $1 pull) is not worth it
     pulls, missing = asyncio.run(router.plan_pulls(0.20, {"lighter": 1.5}))
     assert not pulls and missing == 0.20
+
+
+def test_katana_formats_and_signing():
+    import uuid as _uuid
+    from app.venues import katana_api as K
+    assert K.pips(0.1) == "0.10000000" and K.pips("250.05") == "250.05000000" and K.pips(1.234567891) == "1.23456789"
+    assert str(K.floor_to(0.01239, "0.00010000")) == "0.01230000"
+    n = str(_uuid.uuid1())
+    assert K.nonce_int(n) == int(n.replace("-", ""), 16)
+    a, d = Account.create(), Account.create()
+    td = K.order_td(a.address, n, "ETH-USD", "sell", "0.01230000", True, d.address)
+    assert td["domain"] == {"name": "KatanaPerps", "version": "2.0.0", "chainId": 747474,
+                            "verifyingContract": K.EXCHANGE}
+    assert td["message"]["orderSide"] == 1 and td["message"]["isReduceOnly"] is True
+    key = K.SessionKey(d.key.hex())
+    assert K.recover(td, key.sign(td)) == d.address
+    # browser-signed messages carry the uint128 nonce as a string
+    assoc = K.association_td(a.address, n)
+    assert isinstance(assoc["message"]["nonce"], str)
+    assert K.recover(assoc, K.SessionKey(a.key.hex()).sign(assoc)) == a.address
+    calls = K.deposit_calls("0x" + "11" * 20, 10_000_000)
+    assert calls[0]["to"] == K.VBUSDC and calls[1]["to"] == K.EXCHANGE
+    assert calls[1]["data"].startswith(K.DEPOSIT_SEL) and calls[1]["data"].endswith("11" * 20)

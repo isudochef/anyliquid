@@ -140,5 +140,8 @@ ROBINHOOD = EvmChain(4663, "Robinhood Chain", settings.robinhood_rpc, "ETH",
 BASE = EvmChain(8453, "Base", settings.base_rpc, "ETH",
                 gas_floor=0.000002,     # a few setup / exit txs
                 drip=0.00001)           # ~2 cents
+# Katana Perps exits: the user's wallet sends one vbUSDC transfer to Relay
+KATANA = EvmChain(747474, "Katana", settings.katana_rpc, "ETH",
+                  gas_floor=0.000002, drip=0.00001, transfer_gas=None)
 # RISEx: read-only (withdraw nonce, fee quote); RISEx sponsors every RISE tx
 RISE = EvmChain(4153, "RISE Chain", settings.rise_rpc, "ETH", gas_floor=0.0, drip=0.0)

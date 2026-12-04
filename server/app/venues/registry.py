@@ -68,6 +68,9 @@ _relay_arcus = Rail("relay_robinhood", "Relay → Arcus account", 10, 0.05, 0.0,
 # Relay Arbitrum USDC -> USDC in the user's own Base wallet (~2 s, cents). Veranta
 # pulls collateral from that wallet per trade, so this is the whole deposit.
 _relay_veranta = Rail("relay_base", "Relay → your Base wallet", 10, 0.0, 0.0, 5, True)
+# Relay Arbitrum USDC -> vbUSDC on Katana with destination calls that deposit into
+# Katana Perps for the user (~1 s; $10.07 in -> $10.00 credited, quoted 2026-12-04).
+_relay_katana = Rail("relay_katana", "Relay → Katana Perps account", 10, 0.07, 0.0, 5, True)
 _risex_deposit = Rail("risex_address", "RISEx deposit address (LayerZero)", 240, 0.0, 0.0, 20, False)
 # measured 2026-11-18: $10.35503 sent, $10.35503 credited (no bridge fee)
 _aster_bridge = Rail("aster_bridge", "Aster deposit contract on Arbitrum",
@@ -141,11 +144,21 @@ VENUES: dict[str, Venue] = {
                "Minimum position $100 ($300 on forex); collateral stays in your Base wallet "
                "between trades",
                "Not available in the US")),
+    "katana": Venue(
+        "katana", "Katana Perps", "Katana", "USDC", 1.9, 0.475, 8.0,
+        {"first": _relay_katana, "repeat": _relay_katana},
+        # exit: withdraw to the Katana wallet ($0.05) -> Relay deposit address -> Arbitrum
+        withdraw_fee=0.08, withdraw_eta_s=40,
+        live=settings.katana_live and bool(settings.katana_api_key), users=settings.katana_users,
+        notes=("By the IDEX team on the Katana chain: order book matching, on-chain settlement",
+               "Lowest fees here: 0.019% taker; 10 crypto markets",
+               "Market orders are capped at 0.3% from the index price",
+               "Not available in the US")),
 }
 
 # Routing tie-break when costs are equal: Hyperliquid has the widest list and
 # one margin pool across HIP-3 DEXs (brief 3.4 step 1).
-PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3, "perpl": 4, "arcus": 5, "risex": 6, "veranta": 7}
+PREFERENCE = {"hyperliquid": 0, "lighter": 1, "pacifica": 2, "aster": 3, "perpl": 4, "arcus": 5, "risex": 6, "veranta": 7, "katana": 8}
 
 
 def open_to(venue: str, user: dict) -> bool:

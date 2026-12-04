@@ -25,7 +25,8 @@ from .venues.registry import PREFERENCE, VENUES, open_to
 ONBOARD_ETA_S = {"hyperliquid": 3, "lighter": 15, "pacifica": 3, "aster": 3, "perpl": 3,
                  "arcus": 20,
                  "risex": 20,
-                 "veranta": 25}                       # + an invite code the first time
+                 "veranta": 25,
+                 "katana": 15}                       # + an invite code the first time
 
 
 @dataclass

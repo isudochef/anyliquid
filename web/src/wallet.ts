@@ -15,6 +15,12 @@ export const robinhood = defineChain({
   rpcUrls: { default: { http: ["https://rpc.mainnet.chain.robinhood.com"] } },
   blockExplorers: { default: { name: "Blockscout", url: "https://robinhoodchain.blockscout.com" } },
 });
+// Katana Perps exits: one vbUSDC transfer to Relay (the server drips the ETH gas)
+export const katana = defineChain({
+  id: 747474, name: "Katana", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.katana.network"] } },
+  blockExplorers: { default: { name: "Katanascan", url: "https://katanascan.com" } },
+});
 // RISEx: the wallet only signs typed data on RISE Chain (RISEx pays every tx)
 export const rise = defineChain({
   id: 4153, name: "RISE Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
@@ -28,6 +34,20 @@ export type TypedData = {
   primaryType: string;
   message: Record<string, unknown>;
 };
+/** Big integers travel as decimal strings (a uint128 nonce overflows a JS
+ *  number); viem needs them as bigint. Walks nested structs and arrays. */
+export function withBigInts(td: TypedData): TypedData {
+  const conv = (type: string, v: unknown): unknown => {
+    if (type.endsWith("[]")) return Array.isArray(v) ? v.map(x => conv(type.slice(0, -2), x)) : v;
+    if (/^u?int\d*$/.test(type)) return typeof v === "string" && /^-?\d+$/.test(v) ? BigInt(v) : v;
+    const fields = td.types[type];
+    if (!fields || typeof v !== "object" || v === null) return v;
+    const o = v as Record<string, unknown>;
+    return Object.fromEntries(fields.map(f => [f.name, conv(f.type, o[f.name])]));
+  };
+  return { ...td, message: conv(td.primaryType, td.message) as Record<string, unknown> };
+}
+
 export type Tx = { chainId: number; to: string; data: string; value: string; label?: string };
 
 // Solana side of the embedded wallet (Pacifica). Bytes in, bytes out.
@@ -56,6 +76,7 @@ const bscClient = createPublicClient({ chain: bsc, transport: http() });
 const monadClient = createPublicClient({ chain: monad, transport: http() });
 const robinhoodClient = createPublicClient({ chain: robinhood, transport: http() });
 const baseClient = createPublicClient({ chain: base, transport: http() });
+const katanaClient = createPublicClient({ chain: katana, transport: http() });
 const CHAINS: Record<number, { chain: Chain; client: typeof arbClient; gas: string }> = {
   [arbitrum.id]: { chain: arbitrum, client: arbClient, gas: "ETH on Arbitrum" },
   [bsc.id]: { chain: bsc, client: bscClient as unknown as typeof arbClient, gas: "BNB on BNB Chain" },
@@ -64,6 +85,7 @@ const CHAINS: Record<number, { chain: Chain; client: typeof arbClient; gas: stri
   [robinhood.id]: { chain: robinhood, client: robinhoodClient as unknown as typeof arbClient, gas: "ETH on Robinhood Chain" },
   // Veranta setup (USDC approval, trading key) and exits: the server drips the ETH first
   [base.id]: { chain: base, client: baseClient as unknown as typeof arbClient, gas: "ETH on Base" },
+  [katana.id]: { chain: katana, client: katanaClient as unknown as typeof arbClient, gas: "ETH on Katana" },
 };
 
 export function devWallet(email: string): Wallet {
@@ -78,7 +100,7 @@ export function devWallet(email: string): Wallet {
   return {
     address: account.address, kind: "dev",
     signMessage: (message) => account.signMessage({ message }),
-    signTypedData: (td) => account.signTypedData(td as never),
+    signTypedData: (td) => account.signTypedData(withBigInts(td) as never),
     sendTransaction: async () => {
       throw new Error("The dev wallet cannot send transactions. Use Privy for live mode.");
     },
@@ -104,7 +126,7 @@ export async function privyWallet(w: {
   return {
     address, kind: "privy",
     signMessage: (message) => client.signMessage({ account: address, message }),
-    signTypedData: (td) => client.signTypedData({ account: address, ...td } as never),
+    signTypedData: (td) => client.signTypedData({ account: address, ...withBigInts(td) } as never),
     // The wallet pays its own gas: Arbitrum deposits when gasless is off, and the
     // BNB Chain leg of an Aster exit (the server drips the BNB for it first).
     sendTransaction: async (tx) => {

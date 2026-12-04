@@ -88,6 +88,7 @@ def sources() -> dict[str, type[MarketSource]]:
     from .arcus_api import ArcusMarket
     from .perpl_api import PerplMarket
     from .risex_api import RisexMarket
+    from .katana_api import KatanaMarket
     from .veranta_api import VerantaMarket
     return {"perpl": PerplMarket, "arcus": ArcusMarket, "risex": RisexMarket,
-            "veranta": VerantaMarket}
+            "veranta": VerantaMarket, "katana": KatanaMarket}
