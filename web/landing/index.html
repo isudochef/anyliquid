@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Anyliquid: every perp exchange, one balance</title>
+    <meta name="description" content="Trade crypto, stocks and gold with up to 50x. One balance, and every order goes to whichever perp exchange is cheapest right then." />
+    <meta name="theme-color" content="#07070d" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%2307070d%22/%3E%3Cpath d=%22M12 18c14 0 18 14 28 14M12 32h28M12 46c14 0 18-14 28-14%22 stroke=%22%23fff%22 stroke-width=%224%22 fill=%22none%22 stroke-linecap=%22round%22/%3E%3Ccircle cx=%2246%22 cy=%2232%22 r=%227%22 fill=%22%235b6bff%22/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+
+    <header class="nav">
+      <a class="brand" href="/landing/">
+        <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M8 16c16 0 20 16 32 16M8 32h32M8 48c16 0 20-16 32-16" />
+          <circle cx="47" cy="32" r="8" />
+        </svg>
+        <span>Anyliquid</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#how">How it works</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="btn sm" href="/">Open app</a>
+    </header>
+
+    <main>
+      <!-- ============ hero ============ -->
+      <section class="hero wrap">
+        <div class="hero-copy">
+          <div class="eyebrow"><i class="pulse"></i> Live on <b data-venue-count>8</b> perp exchanges</div>
+          <h1>Stop paying more<br />for every trade.</h1>
+          <p class="lede"><b data-venue-count>8</b> perp exchanges. One balance. Each order goes to whichever is cheapest
+            right then, for crypto, stocks and gold, with up to 50x.</p>
+          <div class="cta-row">
+            <a class="btn" href="/">Start trading with email</a>
+            <a class="btn ghost" href="#how">How it works</a>
+          </div>
+          <ul class="hero-points">
+            <li>No seed phrase. Log in with email.</li>
+            <li>Your money stays in your own accounts.</li>
+          </ul>
+        </div>
+
+        <div class="router" id="router">
+          <svg class="router-lines" viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="router-head">
+            <span class="live-tag"><i class="pulse"></i> Live</span>
+            <span class="router-title">Pricing a <b id="r-size">$1,000</b> <b id="r-asset">BTC</b> <b id="r-side" class="up">long</b> right now</span>
+          </div>
+          <div class="router-controls">
+            <div class="chips" id="r-assets"></div>
+            <div class="chips">
+              <div class="seg" id="r-sides">
+                <button data-side="buy" class="on">Long</button><button data-side="sell">Short</button>
+              </div>
+              <div class="seg" id="r-sizes">
+                <button data-size="100">$100</button><button data-size="1000" class="on">$1k</button><button data-size="10000">$10k</button><button data-size="100000">$100k</button>
+              </div>
+            </div>
+          </div>
+          <ol class="routes" id="r-rows"><li class="routes-empty">Checking every exchange…</li></ol>
+          <div class="router-foot" id="r-foot">&nbsp;</div>
+        </div>
+      </section>
+
+      <!-- ============ exchanges ============ -->
+      <section class="venues wrap">
+        <p class="muted center">Routes across</p>
+        <div class="venue-strip" id="venue-strip"></div>
+      </section>
+
+      <!-- ============ markets ticker ============ -->
+      <section class="ticker" aria-label="Markets">
+        <div class="ticker-track" id="ticker"></div>
+      </section>
+
+      <!-- ============ problem ============ -->
+      <section class="problem wrap">
+        <div class="section-head">
+          <h2>9 exchanges. 9 deposits. 9 apps to check.</h2>
+          <p class="lede">Every perp exchange has its own chain, its own deposit and its own prices. The cheapest one
+            changes from minute to minute. Nobody bridges money to five networks to save a few dollars.
+            So you trade where your money already is, and you pay for it.</p>
+        </div>
+        <div class="vs">
+          <div class="vs-card before">
+            <div class="vs-label">Doing it yourself</div>
+            <ul class="chores" id="chores"></ul>
+          </div>
+          <div class="vs-arrow" aria-hidden="true">→</div>
+          <div class="vs-card after">
+            <div class="vs-label">With Anyliquid</div>
+            <div class="mini-phone">
+              <div class="mp-bal"><span class="muted">Cash</span><b>$1,240.50</b></div>
+              <div class="mp-asset">
+                <img src="/api/logo/BTC" alt="" /><div><b>BTC</b><span class="muted">8 exchanges</span></div>
+                <span class="mp-px" data-btc-px>—</span>
+              </div>
+              <div class="mp-btns"><span class="mp-long">Long</span><span class="mp-short">Short</span></div>
+              <div class="mp-note">We pick the exchange.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ how it works ============ -->
+      <section class="how wrap" id="how">
+        <div class="section-head">
+          <h2>Three taps, start to finish.</h2>
+        </div>
+        <ol class="steps">
+          <li>
+            <span class="step-n">1</span>
+            <h3>Add cash</h3>
+            <p>Send USDC from any chain, or move it in from an exchange you already use. We cover the network fee.</p>
+          </li>
+          <li>
+            <span class="step-n">2</span>
+            <h3>Tap long or short</h3>
+            <p>Pick a market and a size, with up to 50x. Bitcoin, Nvidia, gold: over 700 markets in one list.</p>
+          </li>
+          <li>
+            <span class="step-n">3</span>
+            <h3>We send it to the cheapest exchange</h3>
+            <p>Before you confirm, you see the exchange we picked, the price and every fee. We move the money there
+              for you.</p>
+          </li>
+        </ol>
+      </section>
+
+      <!-- ============ benefits ============ -->
+      <section class="benefits wrap">
+        <div class="grid">
+          <article class="card wide">
+            <h3>The best price, checked every time</h3>
+            <p>We read the order book on every exchange and compare what your exact order would cost: the fill price
+              plus fees. Not just the headline price.</p>
+            <div class="bars" aria-hidden="true"><i style="--w:38%"></i><i style="--w:62%"></i><i style="--w:71%"></i><i style="--w:88%"></i></div>
+          </article>
+          <article class="card">
+            <h3>One balance</h3>
+            <p>Your cash moves to whichever exchange needs it. No bridges, no five apps.</p>
+          </article>
+          <article class="card">
+            <h3>Your money, your accounts</h3>
+            <p>Funds sit in your own account on each exchange, under your wallet. Only your wallet can move them out.</p>
+          </article>
+          <article class="card">
+            <h3>Cash out in seconds</h3>
+            <p>Move money back to cash from any exchange, usually in under 20 seconds. The fee is shown before you tap.</p>
+          </article>
+          <article class="card">
+            <h3>More than crypto</h3>
+            <p>Stocks, indexes, gold and silver sit next to Bitcoin, with the same balance and the same two buttons.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============ receipt ============ -->
+      <section class="receipt-sec wrap">
+        <div class="section-head">
+          <h2>See where every order went.</h2>
+          <p class="lede">Every trade comes with a receipt showing the exchange, the fill price, the fees and each step
+            we took. Nothing hidden.</p>
+        </div>
+        <div class="receipt">
+          <div class="rc-top">
+            <img src="/api/logo/BTC" alt="" />
+            <span class="rc-check">✓</span>
+          </div>
+          <h3>Long BTC opened</h3>
+          <div class="rc-sub">$1,000 at <span data-btc-px>—</span> · 10x on <img src="/venues/lighter.png" alt="" /> Lighter</div>
+          <ol class="rc-steps">
+            <li><b>✓</b><div>Moved $100.40 to Lighter<span>Fee $0.04</span></div></li>
+            <li><b>✓</b><div>Long BTC 10x on Lighter<span>Filled in 1.2s</span></div></li>
+          </ol>
+          <div class="rc-note">Example receipt</div>
+        </div>
+      </section>
+
+      <!-- ============ faq ============ -->
+      <section class="faq wrap" id="faq">
+        <div class="section-head"><h2>Questions</h2></div>
+        <details>
+          <summary>Who holds my money?</summary>
+          <p>You do. Logging in creates a wallet that belongs to you, and your money sits in your own account on each
+            exchange under that wallet. Withdrawals always need your wallet's signature.</p>
+        </details>
+        <details>
+          <summary>What do you charge?</summary>
+          <p>Each exchange's own trading fee, plus a small Anyliquid fee on some exchanges. Every fee is shown
+            before you confirm a trade, and it's part of how we pick the cheapest exchange.</p>
+        </details>
+        <details>
+          <summary>Why not just use Hyperliquid?</summary>
+          <p>Sometimes Hyperliquid is the cheapest, and then that's where your order goes. Often another exchange has a
+            better price or lower fees for your size. We check all of them, every time, so you don't have to.</p>
+        </details>
+        <details>
+          <summary>Do I need a crypto wallet?</summary>
+          <p>No. Log in with your email and a wallet is created for you. You can export it any time.</p>
+        </details>
+        <details>
+          <summary>What if an exchange goes down?</summary>
+          <p>New orders go to the exchanges that are working. Positions you already have stay in your account there.</p>
+        </details>
+        <details>
+          <summary>How fast can I cash out?</summary>
+          <p>Usually 7 to 20 seconds per exchange, and all of them at once when you move everything. You see the fee
+            and the time before you tap.</p>
+        </details>
+      </section>
+
+      <!-- ============ final cta ============ -->
+      <section class="final wrap">
+        <svg class="final-lines" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <h2>Pick a direction.<br />We'll pick the exchange.</h2>
+        <a class="btn lg" href="/">Start trading with email</a>
+      </section>
+    </main>
+
+    <footer class="foot wrap">
+      <div class="brand small">
+        <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M8 16c16 0 20 16 32 16M8 32h32M8 48c16 0 20-16 32-16" /><circle cx="47" cy="32" r="8" />
+        </svg>
+        <span>Anyliquid</span>
+      </div>
+      <p class="risk">Perpetual futures are leveraged. You can lose all the margin you put into a position, and
+        prices move fast. Anyliquid routes your orders to third-party exchanges and does not give financial advice.
+        Not available where prohibited.</p>
+    </footer>
+
+    <script type="module" src="/src/landing/main.ts"></script>
+  </body>
+</html>

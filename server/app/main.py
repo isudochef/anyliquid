@@ -223,6 +223,62 @@ async def markets():
     return {"updated_at": hub.updated_at, "assets": hub.listing()}
 
 
+_compare_cache: dict[tuple, tuple[float, dict]] = {}
+
+
+@app.get("/api/compare/{asset}")
+async def compare(asset: str, size: float = 1000, side: str = "buy"):
+    """Public (landing page): what a `size` USD market order costs on every live
+    exchange right now: the fill price from its order book plus its taker fee.
+    No account involved, so no deposit or bridge costs."""
+    from .router import _off_price, PRICE_CHECKED
+    from .venues.market_data import walk_book
+    from .venues.paper import builder_fee_rate
+    if side not in ("buy", "sell") or not 10 <= size <= 1_000_000:
+        raise HTTPException(400, "side must be buy|sell and size 10..1,000,000")
+    await hub.ready.wait()
+    a = hub.asset(asset)
+    if not a:
+        raise HTTPException(404, f"unknown asset {asset}")
+    key = (a.key, round(size), side)
+    hit = _compare_cache.get(key)
+    if hit and time.time() - hit[0] < 4:
+        return hit[1]
+
+    async def one(v):
+        vm = a.markets[v]
+        if not VENUES[v].live or not vm.mark or (v in PRICE_CHECKED and _off_price(acc, a.key, v, vm.mark)):
+            return None
+        try:
+            book = await hub.book(v, vm.symbol, max_age=4)
+        except Exception:
+            return None
+        bids, asks = book["bids"], book["asks"]
+        if not bids or not asks:
+            return None
+        mid = (bids[0][0] + asks[0][0]) / 2
+        qty = size / mid
+        avg, filled = walk_book(asks if side == "buy" else bids, qty)
+        if not avg or filled < qty * 0.999:
+            return None
+        fee = size * (VENUES[v].taker_bps / 1e4 + builder_fee_rate(v))
+        return {"venue": v, "name": VENUES[v].name, "price": avg, "fee": round(fee, 4), "qty": qty}
+
+    rows = [r for r in await asyncio.gather(*[one(v) for v in a.markets]) if r]
+    if rows:
+        # all-in cost of the same position everywhere: price paid vs the best price, plus fees
+        best_px = min(r["price"] for r in rows) if side == "buy" else max(r["price"] for r in rows)
+        for r in rows:
+            gap = (r["price"] - best_px) if side == "buy" else (best_px - r["price"])
+            r["cost"] = round(gap * r["qty"] + r["fee"], 4)
+        rows.sort(key=lambda r: r["cost"])
+    out = {"asset": a.key, "size": size, "side": side, "at": time.time(), "routes": rows}
+    _compare_cache[key] = (time.time(), out)
+    if len(_compare_cache) > 300:
+        _compare_cache.clear()
+    return out
+
+
 # ---- authed ----------------------------------------------------------------
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 AVATAR_RE = re.compile(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
