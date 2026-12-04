@@ -33,7 +33,14 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
       : onVenue(p.venue);
   } else {
     title = done ? "Back in your cash" : failed ? "Transfer didn't finish" : "Moving money to cash";
+    // which exchanges: the request names one, otherwise the steps list them
+    const ids = p.venue ? [p.venue as string] : [...new Set(job.steps.map(s => s.id.replace(/^withdraw_/, "").replace(/_wallet$/, "")))];
+    if (!done && ids.length === 1) sub = <span className="job-venue">from <VenueIcon venue={ids[0]} size={18} /> {venue(ids[0])}</span>;
+    else if (!done && ids.length > 1) sub = <span className="job-venue">from {ids.map(v => <VenueIcon key={v} venue={v} size={18} />)} {ids.length} exchanges</span>;
   }
+  const moved: { venue: string; received: number; fee: number; parked?: boolean }[] =
+    job.kind === "withdraw" && done ? r.moved ?? [] : [];
+  const notMoved: string[] = job.kind === "withdraw" && done ? r.failed ?? [] : [];
   const asking = job.status === "action_required" && job.action?.kind === "input" ? job.action : null;
   const status = job.status === "action_required" ? "Confirming with your wallet…"
     : running ? plain(running.label, running.detail) : job.steps.length ? "Finishing up…" : "Finding the best price…";
@@ -81,7 +88,21 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
         <h2 className="job-title">{title}</h2>
         {done && job.kind === "close" && r.realized_pnl != null &&
           <div className={`job-big ${r.realized_pnl >= 0 ? "up" : "down"}`}>{signedUsd(r.realized_pnl)}</div>}
+        {moved.length > 0 && <div className="job-big up">+{usd(moved.reduce((a, m) => a + m.received, 0))}</div>}
         {sub && <div className="job-sub">{sub}</div>}
+        {moved.length > 0 && <div className="job-moved">
+          {moved.map((m, i) => (
+            <div key={m.venue + i} className="job-moved-row">
+              <VenueIcon venue={m.venue} size={22} />
+              <span>{m.parked ? `${cfg.venues.find(v => v.id === m.venue)?.chain ?? "Wallet"} wallet` : venue(m.venue)}
+                <em className="muted">fee {m.fee < 0.005 ? "<$0.01" : usd(m.fee)}</em></span>
+              <b>+{usd(m.received)}</b>
+            </div>))}
+          {notMoved.map(v => (
+            <div key={v + "-x"} className="job-moved-row bad">
+              <VenueIcon venue={v} size={22} /><span>{venue(v)}<em className="muted">didn't finish, still there</em></span><b>—</b>
+            </div>))}
+        </div>}
         {asking ? <InputAsk key={job.id + (asking.error ?? "")} job={job} a={asking} />
           : !done && !failed && <div className="job-status">{status}</div>}
         {failed && <div className="job-err">{friendlyError(job.error)}</div>}

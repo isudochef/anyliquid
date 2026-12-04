@@ -531,3 +531,8 @@ td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap
 .tx-main { flex: 1; min-width: 0; display: grid; gap: 2px; } .tx-main .muted { font-size: 14px; }
 .tx-right { display: grid; justify-items: end; gap: 2px; } .tx-right .muted { font-size: 14px; }
 .cta.static.ps-cta { position: sticky; bottom: 0; margin: 10px -18px 0; padding: 12px 18px max(18px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, #0d0e14 25%); }
+.job-moved { display: grid; width: 100%; margin: 4px 0 14px; }
+.job-moved-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); text-align: left; font-size: 16px; }
+.job-moved-row:last-child { border-bottom: 0; }
+.job-moved-row > span { display: grid; gap: 1px; } .job-moved-row em { font-style: normal; font-size: 13px; }
+.job-moved-row b { font-weight: 600; color: var(--up, inherit); } .job-moved-row.bad b { color: var(--muted, inherit); }

@@ -381,7 +381,8 @@ class JobRunner:
         try:
             detail = await drv.withdraw_parked(j, user, ctx)
             j.done(s, detail)
-            moved.append({"venue": v, "amount": parked, "fee": fee, "received": ctx.receive})
+            moved.append({"venue": v, "amount": parked, "fee": fee, "received": ctx.receive,
+                          "parked": True})
         except (DepositFailed, JobFailed) as e:
             if not cash.move_sent(move_id):
                 cash.update_move(move_id, "cancelled")
