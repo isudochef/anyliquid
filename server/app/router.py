@@ -93,7 +93,7 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     if vm.min_notional and notional < vm.min_notional:
         r.reason = f"minimum order ${vm.min_notional:g}"
         return r
-    if settings.live and notional > settings.max_trade_usd:
+    if settings.live and settings.max_trade_usd > 0 and notional > settings.max_trade_usd:
         r.reason = f"live-mode cap ${settings.max_trade_usd:g} notional"
         return r
     try:

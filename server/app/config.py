@@ -64,7 +64,7 @@ class Settings:
     max_slippage: float = _f("MAX_SLIPPAGE", 0.01)
 
     # Live-mode safety rails.
-    max_trade_usd: float = _f("MAX_TRADE_USD", 100)   # notional cap per order in live mode
+    max_trade_usd: float = _f("MAX_TRADE_USD", 100)   # notional cap per order in live mode; 0 = no cap
     # Gasless deposits (app/gasless.py): the wallet signs a USDC authorization,
     # our relayer pays the ETH through the GaslessDeposit contract, and the
     # user pays the exact gas cost in USDC (trued up deposit to deposit). Needs both set.

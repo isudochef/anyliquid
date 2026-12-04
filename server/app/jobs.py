@@ -216,7 +216,8 @@ class JobRunner:
         if not settings.live:
             return await self.acc.paper.place(user["id"], venue, asset, side, qty=qty,
                                               leverage=leverage, reduce_only=reduce_only)
-        if settings.live and qty * (self.acc.hub.mark(asset, venue) or 0) > settings.max_trade_usd * 1.05 \
+        if settings.live and settings.max_trade_usd > 0 \
+                and qty * (self.acc.hub.mark(asset, venue) or 0) > settings.max_trade_usd * 1.05 \
                 and not reduce_only:
             raise JobFailed(f"live-mode cap ${settings.max_trade_usd:g} notional")
         return await self.acc.driver(venue).trader(user).place(asset, side, qty, leverage, reduce_only)

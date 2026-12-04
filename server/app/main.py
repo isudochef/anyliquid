@@ -119,7 +119,7 @@ def config():
             "paper_time_scale": settings.paper_time_scale,
             "gasless": gasless.enabled(),
             "hip3_live": settings.hip3_live or not settings.live,
-            "max_trade_usd": settings.max_trade_usd if settings.live else None}
+            "max_trade_usd": settings.max_trade_usd if settings.live and settings.max_trade_usd > 0 else None}
 
 
 @app.post("/api/auth/nonce")
