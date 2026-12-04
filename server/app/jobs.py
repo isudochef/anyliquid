@@ -162,6 +162,7 @@ class JobRunner:
         except Exception as e:
             log.error("job %s crashed: %s", j.id, traceback.format_exc())
             j.status, j.error = "failed", f"{type(e).__name__}: {e}"
+        self.acc.forget(j.user["id"])        # balances changed: next preview reads fresh
         for s in j.steps:
             if s["status"] in ("running", "pending"):
                 s["status"] = "failed" if j.status == "failed" else "done"

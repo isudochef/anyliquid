@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Config, Position } from "../api";
+import { api, type Config, type Position } from "../api";
 import { apr, compact, px } from "../format";
 import { AssetAvatar, Ic, VenueIcon } from "./Icons";
 import { PriceChart } from "./PriceChart";
@@ -33,6 +33,15 @@ export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, rende
   const [side, setSide] = useState<"buy" | "sell" | null>(initialSide ?? null);
   const [tab, setTab] = useState<"venues" | "position" | "about">(positions.length ? "position" : "venues");
   const [copied, setCopied] = useState(false);
+  // Pre-fetch balances, order books and bridge fees on the server so the trade
+  // screen prices as soon as a size is typed (it otherwise takes 1-3 s).
+  useEffect(() => {
+    const warm = () => { if (document.visibilityState === "visible") api("/quote/warm", { asset: m.asset }).catch(() => {}); };
+    warm();
+    const t = setInterval(warm, 15000);
+    return () => clearInterval(t);
+  }, [m.asset]);
+  useEffect(() => { if (side) api("/quote/warm", { asset: m.asset }).catch(() => {}); }, [side, m.asset]);
   const rows = (snap?.venues ?? []).filter(v => m.tradable.includes(v.venue));
   const marks = rows.map(v => v.stats?.mark ?? v.book?.mid).filter((x): x is number => !!x);
   const ref = rows.find(v => v.venue === "hyperliquid")?.stats?.mark ?? marks[0] ?? null;

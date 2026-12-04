@@ -64,7 +64,7 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
     let on = true;
     const get = () => api<Quote>("/quote", { asset: m.asset, side, margin, leverage: lev })
       .then(q => { if (on) { setQuote(q); setQErr(null); } }).catch(e => on && setQErr(e.message));
-    const t = setTimeout(get, 350), r = setInterval(get, 10000);
+    const t = setTimeout(get, 200), r = setInterval(get, 10000);
     return () => { on = false; clearTimeout(t); clearInterval(r); };
   }, [m.asset, side, n, lev]);
 

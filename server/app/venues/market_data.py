@@ -255,10 +255,11 @@ class MarketHub:
         m = self.market(key, venue)
         return m.mark if m else None
 
-    async def book(self, venue: str, symbol: str, limit: int = 50) -> dict:
+    async def book(self, venue: str, symbol: str, limit: int = 50,
+                   max_age: float | None = None) -> dict:
         k = (venue, symbol)
         hit = self._books.get(k)
-        if hit and time.time() - hit[0] < BOOK_TTL_S:
+        if hit and time.time() - hit[0] < (BOOK_TTL_S if max_age is None else max_age):
             return hit[1]
         ob = await self.ex[venue].fetch_order_book(symbol, limit=limit)
         # Some venues return unsorted levels; walking requires best-first.

@@ -63,7 +63,7 @@ class Route:
 
 async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
                  margin: float, leverage: float, state, cash: float,
-                 pullable: dict[str, float] | None = None) -> Route:
+                 pullable: dict[str, float] | None = None, fresh: bool = True) -> Route:
     v = VENUES[venue]
     vm = acc.hub.market(asset, venue)
     r = Route(venue, v.name, vm.symbol if vm else None, False)
@@ -97,7 +97,7 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
         r.reason = f"live-mode cap ${settings.max_trade_usd:g} notional"
         return r
     try:
-        book = await acc.hub.book(venue, vm.symbol)
+        book = await acc.hub.book(venue, vm.symbol, max_age=None if fresh else PREVIEW_BOOK_AGE_S)
     except Exception as e:
         r.reason = f"order book unavailable ({type(e).__name__})"
         return r
@@ -181,6 +181,26 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     return r
 
 
+PREVIEW_BOOK_AGE_S = 6      # order books a preview quote may reuse
+
+
+async def warm(acc: Accounts, user: dict, asset: str) -> None:
+    """Pre-fetch what a quote for `asset` needs (balances, order books, bridge
+    fees for a typical first deposit) so the trade screen prices instantly."""
+    a = acc.hub.asset(asset)
+    if not a:
+        return
+    async def book(v):
+        vm = acc.hub.market(asset, v)
+        if vm and vm.mark and acc.tradable(v):
+            await acc.hub.book(v, vm.symbol, max_age=PREVIEW_BOOK_AGE_S)
+    states, _ = await acc.snapshot(user, max_age=8)
+    empty = [v for v in a.markets if v in states and states[v].free < 10 and acc.tradable(v)]
+    await asyncio.gather(*[book(v) for v in a.markets],
+                         *[rails.quote(v, 10, states[v].exists or acc.onboarded(user, v)) for v in empty],
+                         return_exceptions=True)
+
+
 # Venues whose tickers are matched to other venues' assets by name only: a
 # market priced far from the rest is a different instrument (or a broken feed).
 PRICE_CHECKED = {"arcus", "risex", "veranta"}
@@ -227,17 +247,19 @@ async def plan_pulls(extra: float, pullable: dict[str, float]) -> tuple[list[dic
 
 
 async def quote(acc: Accounts, user: dict, asset: str, side: str, margin: float,
-                leverage: float) -> dict:
+                leverage: float, fresh: bool = True) -> dict:
+    """fresh=False (the trade screen's live preview) reuses balances read in the
+    last few seconds and slightly older order books; trades always pass fresh."""
     a = acc.hub.asset(asset)
     if not a:
         raise ValueError(f"unknown asset {asset}")
     if margin <= 0 or leverage < 1:
         raise ValueError("margin must be > 0 and leverage >= 1")
-    states, cash = await asyncio.gather(acc.states(user), acc.spendable(user))
+    states, cash = await acc.snapshot(user, fresh=fresh)
     pullable = {v: max(0.0, round(st.free - PULL_MARGIN - cash_mod.venue_held(user["id"], v), 2))
                 for v, st in states.items() if VENUES[v].pullable and st.exists and acc.tradable(v)}
     routes = await asyncio.gather(*[
-        _route(acc, user, asset, v, side, margin, leverage, states[v], cash, pullable)
+        _route(acc, user, asset, v, side, margin, leverage, states[v], cash, pullable, fresh)
         for v in a.markets if v in states])
     ok = [r for r in routes if r.feasible and r.price]
     if ok:

@@ -78,6 +78,10 @@ class SolanaLinkReq(BaseModel):
     signature_b64: str
 
 
+class WarmReq(BaseModel):
+    asset: str = Field(max_length=40)
+
+
 class QuoteReq(BaseModel):
     asset: str
     side: str = Field(pattern="^(buy|sell)$")
@@ -339,9 +343,22 @@ def equity_history(range: str = "24h", user=Depends(auth.current_user)):
 @app.post("/api/quote")
 async def quote(req: QuoteReq, user=Depends(auth.current_user)):
     try:
-        return await router.quote(acc, user, req.asset, req.side, req.margin, req.leverage)
+        return await router.quote(acc, user, req.asset, req.side, req.margin, req.leverage,
+                                  fresh=False)
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+_warming: dict[int, asyncio.Task] = {}
+
+
+@app.post("/api/quote/warm")
+async def quote_warm(req: WarmReq, user=Depends(auth.current_user)):
+    """The asset screen calls this so the trade screen's first quote is instant."""
+    t = _warming.get(user["id"])
+    if t is None or t.done():
+        _warming[user["id"]] = asyncio.create_task(router.warm(acc, user, req.asset))
+    return {"ok": True}
 
 
 @app.post("/api/trade")
