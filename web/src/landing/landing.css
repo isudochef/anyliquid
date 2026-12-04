@@ -86,7 +86,7 @@ h3 { font-size: 20px; letter-spacing: -.015em; margin: 0 0 8px; font-weight: 650
 #r-sides button[data-side="buy"].on { background: rgba(34,197,94,.16); color: var(--up); }
 #r-sides button[data-side="sell"].on { background: rgba(255,90,31,.16); color: var(--down); }
 
-.routes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; min-height: 300px; align-content: start; }
+.routes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; min-height: 150px; align-content: start; }
 .routes-empty { color: var(--muted); font-size: 14px; padding: 18px 4px; }
 .route { position: relative; display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px;
   background: rgba(255,255,255,.025); overflow: hidden; animation: rowin .35s both; }
