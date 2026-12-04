@@ -36,6 +36,10 @@ class FundCtx:
     receive: float              # expected credit on the venue (or in cash, for exits)
     equity_before: float
     cash_before: float | None = None    # exits: Arbitrum USDC before, to confirm arrival
+    # exits run side by side (Move all to cash) share one baseline and this
+    # ledger, so one arrival is never counted for two exits
+    group: dict | None = None
+    relay_id: str | None = None
 
     def sent(self, **meta) -> None:
         """Money has left cash: the reservation becomes a real debit and the
@@ -45,7 +49,30 @@ class FundCtx:
         cash.update_move(self.move_id, sent=True, sent_at=time.time(), **meta)
 
     def note(self, **meta) -> None:
+        if meta.get("relay_request_id"):
+            self.relay_id = meta["relay_request_id"]
+            if self.group is not None:
+                self.group["relay"][self.move_id] = self      # read live: receive can be revised
         cash.update_move(self.move_id, **meta)
+
+
+def new_exit_group() -> dict:
+    """Shared by exits running side by side from one cash baseline."""
+    return {"plain": 0.0, "relay": {}}
+
+
+async def _relay_status(rid: str) -> str:
+    try:
+        return await cash.relay_status(rid)
+    except Exception:
+        return "unknown"
+
+
+async def _group_landed(ctx: FundCtx) -> float:
+    """What sibling exits have already put into cash since the shared baseline."""
+    sib = [c for mid, c in ctx.group["relay"].items() if mid != ctx.move_id]
+    sts = await asyncio.gather(*[_relay_status(c.relay_id) for c in sib])
+    return ctx.group["plain"] + sum(c.receive for c, st in zip(sib, sts) if st == "success")
 
 
 class VenueDriver:
@@ -102,16 +129,35 @@ class VenueDriver:
                             "automatically when it lands")
 
     async def wait_cash(self, user: dict, ctx: FundCtx, timeout_s: float) -> None:
-        """Exit legs: done when the user's Arbitrum USDC shows the money."""
+        """Exit legs: done when the money is in the user's Arbitrum USDC.
+        A Relay leg is confirmed by its own request status: exact, even while
+        other exits land at the same time. Any other leg goes by the balance
+        rising past the baseline; inside a group (Move all to cash) that rise
+        first pays for siblings already confirmed, so one arrival never
+        confirms two exits."""
         deadline = time.time() + timeout_s
         while time.time() < deadline:
-            bal = await rails.arbitrum_usdc_balance(user["address"])
-            if bal >= (ctx.cash_before or 0) + ctx.receive * 0.97:
-                cash.update_move(ctx.move_id, "done")
-                return
+            if ctx.relay_id:
+                st = await _relay_status(ctx.relay_id)
+                if st == "success":
+                    return self._arrived(ctx)
+                if st in ("refund", "failure"):
+                    raise DepositFailed("the bridge refunded this transfer; the money is back "
+                                        "in your wallet on the exchange's network")
+            if not (ctx.relay_id and ctx.group):     # a lone exit may also go by balance
+                bal = await rails.arbitrum_usdc_balance(user["address"])
+                others = await _group_landed(ctx) if ctx.group else 0.0   # read after bal: errs strict
+                if bal >= (ctx.cash_before or 0) + others + ctx.receive * 0.97:
+                    return self._arrived(ctx)
             await asyncio.sleep(CREDIT_POLL_S)
         raise DepositFailed("sent but not in your cash yet; it will be picked up "
                             "automatically when it lands")
+
+    @staticmethod
+    def _arrived(ctx: FundCtx) -> None:
+        cash.update_move(ctx.move_id, "done")
+        if ctx.group is not None and not ctx.relay_id:
+            ctx.group["plain"] += ctx.receive
 
     async def send_usdc(self, job, user: dict, q: dict, txs: list[dict], label: str,
                         ctx: FundCtx) -> None:

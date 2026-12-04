@@ -35,7 +35,7 @@ from .accounts import Accounts
 from .auth import encrypt, new_agent_key
 from .config import settings
 from .db import db
-from .venues.driver import DepositFailed, FundCtx
+from .venues.driver import DepositFailed, FundCtx, new_exit_group
 from .venues.registry import VENUES
 
 log = logging.getLogger("jobs")
@@ -84,7 +84,14 @@ class Job:
         self.save()
 
     async def ask(self, action: dict) -> dict:
-        """Park until the browser performs a wallet action and posts results."""
+        """Park until the browser performs a wallet action and posts results.
+        Steps running side by side take turns: one prompt at a time."""
+        if not hasattr(self, "_ask_lock"):
+            self._ask_lock = asyncio.Lock()
+        async with self._ask_lock:
+            return await self._ask(action)
+
+    async def _ask(self, action: dict) -> dict:
         self._action_future = asyncio.get_running_loop().create_future()
         self.action, self.status = action, "action_required"
         self.save()
@@ -264,7 +271,8 @@ class JobRunner:
         j.done(s, f"${q['receive']:,.2f} available on {VENUES[venue].name}")
 
     async def _exit(self, j: Job, s: dict, venue: str, send: float, fee_in: float,
-                    fee_on_top: float = 0.0) -> float:
+                    fee_on_top: float = 0.0, cash_before: float | None = None,
+                    group: dict | None = None) -> float:
         """Free collateral on `venue` -> the user's Arbitrum cash. `send` leaves
         through the exit rail (fee_in comes out of it); fee_on_top is debited by
         the venue on top (Lighter's $1). Returns once the money is spendable, or
@@ -273,11 +281,11 @@ class JobRunner:
         st = await self.acc.venue_state(user, venue)
         if st.free < send + fee_on_top - 0.005:
             raise JobFailed(f"only ${st.free:,.2f} free on {cfg.name} now")
-        before_cash = await self.acc.cash(user)
+        before_cash = cash_before if cash_before is not None else await self.acc.cash(user)
         receive = send - fee_in
         move_id = cash.open_move(user["id"], venue, "cash", send + fee_on_top, fee_in + fee_on_top,
                                  f"{venue}_exit", j.id, receive=receive, cash_before=before_cash)
-        ctx = FundCtx(move_id, None, receive, st.equity, before_cash)
+        ctx = FundCtx(move_id, None, receive, st.equity, before_cash, group=group)
         j.start(s, f"Fee ${fee_in + fee_on_top:.2f}")
         try:
             if not settings.live:
@@ -354,7 +362,8 @@ class JobRunner:
                 "notional": fill.size * fill.avg_px, "side": "long" if side == "sell" else "short"}
 
     # ==== withdraw (sweep free collateral back to cash) ===================
-    async def _withdraw_parked(self, j: Job, v: str, moved: list, failed: list) -> None:
+    async def _withdraw_parked(self, j: Job, v: str, moved: list, failed: list,
+                               cash_before: float | None = None, group: dict | None = None) -> None:
         drv = self.acc.driver(v) if settings.live else None
         if not drv or not hasattr(drv, "withdraw_parked"):
             return
@@ -363,11 +372,11 @@ class JobRunner:
             return
         user, cfg = j.user, VENUES[v]
         s = j.step(f"withdraw_{v}_wallet", f"Move ${parked:,.2f} from your {cfg.chain} wallet", 30)
-        before_cash = await self.acc.cash(user)
+        before_cash = cash_before if cash_before is not None else await self.acc.cash(user)
         fee = 0.05
         move_id = cash.open_move(user["id"], v, "cash", parked, fee, f"{v}_wallet_exit", j.id,
                                  receive=parked - fee, cash_before=before_cash)
-        ctx = FundCtx(move_id, None, parked - fee, 0.0, before_cash)
+        ctx = FundCtx(move_id, None, parked - fee, 0.0, before_cash, group=group)
         j.start(s, f"Fee ~${fee:.2f}")
         try:
             detail = await drv.withdraw_parked(j, user, ctx)
@@ -380,26 +389,43 @@ class JobRunner:
             j.save()
             failed.append(v)
 
+    async def _withdraw_one(self, j: Job, s: dict, v: str, send: float, pq: dict,
+                            moved: list, failed: list, base: float, group: dict) -> None:
+        try:
+            got = await self._exit(j, s, v, send, pq["fee_in"], pq["fee_on_top"], base, group)
+            moved.append({"venue": v, "amount": send, "fee": pq["fee"], "received": got})
+        except (DepositFailed, JobFailed) as e:
+            s["status"], s["detail"] = "failed", str(e)
+            j.save()
+            failed.append(v)
+        except Exception as e:           # one exchange crashing must not strand the others
+            log.error("withdraw %s crashed: %s", v, traceback.format_exc())
+            s["status"], s["detail"] = "failed", f"{type(e).__name__}: {e}"
+            j.save()
+            failed.append(v)
+
     async def _withdraw(self, j: Job) -> dict:
         user = j.user
         venues = [j.params["venue"]] if j.params.get("venue") else self.acc.venues()
-        states = await self.acc.states(user)
+        states, base = await asyncio.gather(self.acc.states(user), self.acc.cash(user))
         moved, failed = [], []
-        for v in venues:
+        group = new_exit_group()        # all exits share one cash baseline (see wait_cash)
+        quotes = await asyncio.gather(*[rails.pull_quote(v, max(states[v].free, 1.0)) for v in venues])
+        tasks = []
+        for v, pq in zip(venues, quotes):
             st, cfg = states[v], VENUES[v]
-            pq = await rails.pull_quote(v, max(st.free, 1.0))
             send = round(st.free - 0.01 - pq["fee_on_top"] - cash.venue_held(user["id"], v), 2)
             if send <= pq["fee_in"] + 0.5:
                 # nothing on the venue, but money may be stuck one hop before it
-                await self._withdraw_parked(j, v, moved, failed)
+                tasks.append(self._withdraw_parked(j, v, moved, failed, base, group))
                 continue
             s = j.step(f"withdraw_{v}", f"Withdraw ${send:,.2f} from {cfg.name}", pq["eta_s"])
-            try:
-                got = await self._exit(j, s, v, send, pq["fee_in"], pq["fee_on_top"])
-                moved.append({"venue": v, "amount": send, "fee": pq["fee"], "received": got})
-            except (DepositFailed, JobFailed) as e:
-                s["status"], s["detail"] = "failed", str(e)
-                j.save()
+            tasks.append(self._withdraw_one(j, s, v, send, pq, moved, failed, base, group))
+        j.save()
+        # every exchange at once; wallet prompts take turns (Job.ask)
+        for v, r in zip(venues, await asyncio.gather(*tasks, return_exceptions=True)):
+            if isinstance(r, Exception):
+                log.error("withdraw %s crashed: %s", v, r)
                 failed.append(v)
         if not j.steps:
             raise JobFailed("nothing to withdraw: no free collateral above the exit fee")

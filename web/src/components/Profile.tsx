@@ -255,7 +255,7 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
   const exitList = [...venues.filter(v => v.free > 1.5).map(v => pf?.exits?.[v.venue]),
     ...parked.filter(([, x]) => x >= 1).map(([id]) => pf?.parked_exits?.[id])].filter(Boolean) as ExitEst[];
   const sweepFee = exitList.reduce((s, e) => s + e.fee, 0);
-  const sweepEta = exitList.reduce((m, e) => m + e.eta_s, 0);   // the sweep runs one exchange at a time
+  const sweepEta = exitList.reduce((m, e) => Math.max(m, e.eta_s), 0);   // all exchanges move at once
   const sweepable = venues.reduce((s, v) => s + Math.max(0, v.free - 1.5), 0)
     + parked.reduce((s, [, x]) => s + (x >= 1 ? x : 0), 0);
   return (

@@ -642,3 +642,44 @@ def test_exit_estimate_uses_own_history():
     assert e["source"] == "history" and e["eta_s"] == 13 and e["samples"] == 3
     p = asyncio.run(rails.exit_estimate("pacifica", 10, parked=True))
     assert p["fee"] == 0.05
+
+
+def test_parallel_exits_never_share_one_arrival(monkeypatch):
+    """Move all to cash: a Relay exit landing must not confirm a sibling
+    (e.g. RISEx/LayerZero) that is still on its way."""
+    from app import cash as cash_mod
+    from app.venues import driver as D
+    bal = {"v": 110.0}                         # baseline 100; only the $10 Relay exit has landed
+    async def fake_bal(_a): return bal["v"]
+    async def fake_status(rid): return "success" if rid == "r-A" else "pending"
+    monkeypatch.setattr(D.rails, "arbitrum_usdc_balance", fake_bal)
+    monkeypatch.setattr(cash_mod, "relay_status", fake_status)
+    monkeypatch.setattr(cash_mod, "update_move", lambda *a, **k: None)
+    monkeypatch.setattr(D, "CREDIT_POLL_S", 0.01)
+    g = D.new_exit_group()
+    a = D.FundCtx(1, None, 10.0, 0.0, 100.0, group=g)
+    a.note(relay_request_id="r-A")
+    b = D.FundCtx(2, None, 5.0, 0.0, 100.0, group=g)      # no Relay id: goes by balance
+    drv = D.VenueDriver(None)
+    asyncio.run(drv.wait_cash({"address": "0x0"}, a, timeout_s=1))   # confirmed by its own status
+    with pytest.raises(D.DepositFailed):                             # $110 is A's money, not B's
+        asyncio.run(drv.wait_cash({"address": "0x0"}, b, timeout_s=0.1))
+    bal["v"] = 115.0
+    asyncio.run(drv.wait_cash({"address": "0x0"}, b, timeout_s=1))
+
+
+def test_job_wallet_prompts_take_turns():
+    from app.jobs import Job
+    j = Job({"id": 1}, "withdraw", {})
+    j.save = lambda: None
+    seen = []
+    async def run():
+        t1 = asyncio.create_task(j.ask({"kind": "sign", "n": 1}))
+        t2 = asyncio.create_task(j.ask({"kind": "sign", "n": 2}))
+        await asyncio.sleep(0.01)
+        seen.append(j.action["n"]); j.resolve({"results": {"ok": 1}})
+        await asyncio.sleep(0.01)
+        seen.append(j.action["n"]); j.resolve({"results": {"ok": 2}})
+        return await t1, await t2
+    r1, r2 = asyncio.run(run())
+    assert seen == [1, 2] and r1 == {"ok": 1} and r2 == {"ok": 2}

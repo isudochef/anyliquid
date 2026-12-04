@@ -24,6 +24,9 @@ class ChainError(RuntimeError):
     pass
 
 
+_DRIP_LOCKS: dict[int, asyncio.Lock] = {}
+
+
 @dataclass(frozen=True)
 class EvmChain:
     chain_id: int
@@ -77,6 +80,14 @@ class EvmChain:
         floor = self.gas_floor if floor is None else floor
         if await self.native_balance(address) >= floor:
             return None
+        # one relayer tx at a time per chain: concurrent drips would reuse a nonce
+        lock = _DRIP_LOCKS.setdefault(self.chain_id, asyncio.Lock())
+        async with lock:
+            if await self.native_balance(address) >= floor:
+                return None          # another drip to this wallet just landed
+            return await self._drip(address, floor)
+
+    async def _drip(self, address: str, floor: float) -> str:
         if not settings.relayer_key:
             raise ChainError(f"no relayer key to pay {self.gas_symbol} gas")
         acct = Account.from_key(settings.relayer_key)
