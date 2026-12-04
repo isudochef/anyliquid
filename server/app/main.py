@@ -22,7 +22,7 @@ from .db import db
 from .jobs import JobRunner
 from .venues.live_feed import LiveFeed
 from .venues.market_data import MarketHub
-from .venues.registry import VENUES
+from .venues.registry import VENUES, open_to
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 for noisy in ("httpx", "urllib3"):
@@ -118,6 +118,7 @@ def config():
             "hub_chain": "Arbitrum", "hub_asset": "USDC",
             "venues": [{"id": v.id, "name": v.name, "chain": v.chain, "settle": v.settle,
                         "taker_bps": v.taker_bps, "live": v.live, "notes": list(v.notes),
+                        "open": v.live and open_to(v.id, {"id": 0}),     # tradable by any new account
                         "rails": {k: r.__dict__ for k, r in v.rails.items()}}
                        for v in VENUES.values()],
             "paper_time_scale": settings.paper_time_scale,
@@ -247,10 +248,10 @@ async def compare(asset: str, size: float = 1000, side: str = "buy"):
 
     async def one(v):
         vm = a.markets[v]
-        if not VENUES[v].live or not vm.mark or (v in PRICE_CHECKED and _off_price(acc, a.key, v, vm.mark)):
+        if not VENUES[v].live or not open_to(v, {"id": 0}) or not vm.mark or (v in PRICE_CHECKED and _off_price(acc, a.key, v, vm.mark)):
             return None
         try:
-            book = await hub.book(v, vm.symbol, max_age=4)
+            book = await hub.book(v, vm.symbol)          # same freshness as a real quote
         except Exception:
             return None
         bids, asks = book["bids"], book["asks"]

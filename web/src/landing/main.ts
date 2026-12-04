@@ -1,9 +1,9 @@
 import "./landing.css";
 
-type Venue = { id: string; name: string; chain: string; live: boolean };
+type Venue = { id: string; name: string; chain: string; live: boolean; open?: boolean };
 type Route = { venue: string; name: string; price: number; fee: number; cost: number };
 type Compare = { asset: string; size: number; side: string; routes: Route[] };
-type Market = { asset: string; category: string; price: number; change_24h: number | null; volume_24h: number; venues: string[] };
+type Market = { asset: string; category: string; price: number; change_24h: number | null; volume_24h: number; venues: { venue: string }[] };
 
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as T;
 const color = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(`--v-${v}`).trim() || "#8b8b97";
@@ -11,6 +11,8 @@ const usd = (x: number, d = 2) => "$" + x.toLocaleString("en-US", { minimumFract
 const px = (x: number) => x >= 1000 ? x.toLocaleString("en-US", { maximumFractionDigits: 2 })
   : x >= 1 ? x.toFixed(x >= 100 ? 2 : 3) : x.toPrecision(4);
 const get = async <T>(path: string): Promise<T> => { const r = await fetch(path); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
+const SVG_ICONS = new Set(["lighter", "perpl"]);
+const icon = (v: string) => `/venues/${v}.${SVG_ICONS.has(v) ? "svg" : "png"}`;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
 let venues: Venue[] = [];
@@ -18,14 +20,18 @@ let venues: Venue[] = [];
 // ---------------------------------------------------------------- exchanges
 async function loadVenues() {
   try { venues = (await get<{ venues: Venue[] }>("/api/config")).venues; } catch { return; }
-  const live = venues.filter(v => v.live);
+  // only exchanges any new account can trade on count as live; the rest show as "soon"
+  const live = venues.filter(v => v.open);
+  const soon = venues.length - live.length;
   document.querySelectorAll("[data-venue-count]").forEach(el => { el.textContent = String(live.length); });
+  document.querySelectorAll("[data-venue-soon]").forEach(el => { el.textContent = soon > 0 ? ` · ${soon} more coming` : ""; });
+  document.querySelectorAll("[data-venue-list]").forEach(el => { el.textContent = live.slice(0, 3).map(v => v.name).join(", "); });
   $("#venue-strip").innerHTML = venues.map(v => `
-    <span class="venue ${v.live ? "" : "soon"}" style="--c:${color(v.id)}">
-      <img src="/venues/${v.id}.png" alt="" loading="lazy" /> ${esc(v.name)} ${v.live ? "<i></i>" : "<em>soon</em>"}
+    <span class="venue ${v.open ? "" : "soon"}" style="--c:${color(v.id)}">
+      <img src="${icon(v.id)}" alt="" loading="lazy" /> ${esc(v.name)} ${v.open ? "<i></i>" : "<em>soon</em>"}
     </span>`).join("");
-  $("#chores").innerHTML = live.map(v => `
-    <li><img src="/venues/${v.id}.png" alt="" loading="lazy" /><b>${esc(v.name)}</b>
+  $("#chores").innerHTML = venues.filter(v => v.id !== "katana" || v.live).map(v => `
+    <li><img src="${icon(v.id)}" alt="" loading="lazy" /><b>${esc(v.name)}</b>
       <span>Bridge to ${esc(v.chain)}, deposit, check price</span></li>`).join("");
   drawFinalLines(live.map(v => v.id));
 }
@@ -46,7 +52,7 @@ function renderRoutes(c: Compare) {
     const extra = i === 0 ? `fees ${usd(r.fee, r.fee < 1 ? 3 : 2)}` : `+${usd(r.cost - best.cost, r.cost - best.cost < 1 ? 3 : 2)}`;
     return `<li class="route ${i === 0 ? "best" : ""}" style="--c:${color(r.venue)};${fresh ? `animation-delay:${i * 60}ms` : "animation:none"}">
       <span class="route-bar" style="--w:${w}%"></span>
-      <img src="/venues/${r.venue}.png" alt="" />
+      <img src="${icon(r.venue)}" alt="" />
       <span class="route-name">${esc(r.name)} ${i === 0 ? '<span class="badge">Best</span>' : ""}</span>
       <span class="route-cost">${extra}<small>@ ${px(r.price)}</small></span>
     </li>`;
@@ -55,7 +61,6 @@ function renderRoutes(c: Compare) {
   $("#r-foot").innerHTML = rows.length > 1
     ? `Anyliquid sends this to <b>${esc(best.name)}</b>. ${save >= 0.01 ? `<span class="save">${usd(save, save < 1 ? 3 : 2)} cheaper</span> than the most expensive option.` : "Prices are neck and neck right now."}`
     : `Only <b>${esc(best.name)}</b> can fill this one right now.`;
-  drawRouterLines(rows.map(r => r.venue));
 }
 
 async function refresh() {
@@ -87,8 +92,8 @@ function bindSeg(sel: string, attr: string, set: (v: string) => void) {
 async function loadMarkets() {
   let assets: Market[] = [];
   try { assets = (await get<{ assets: Market[] }>("/api/markets")).assets; } catch { /* hero still works with BTC */ }
-  const live = new Set(venues.filter(v => v.live).map(v => v.id));
-  const multi = (a: Market) => a.venues.filter(v => live.has(v)).length;
+  const live = new Set(venues.filter(v => v.open).map(v => v.id));
+  const multi = (a: Market) => a.venues.filter(v => live.has(v.venue)).length;
   const want = ["BTC", "ETH", "SOL", "HYPE", "GOLD", "NVDA"];
   const picks = want.map(k => assets.find(a => a.asset === k)).filter((a): a is Market => !!a && multi(a) >= 2).slice(0, 5);
   const chips = (picks.length ? picks.map(a => a.asset) : ["BTC"]);
@@ -106,7 +111,7 @@ async function loadMarkets() {
   // ticker: the busiest markets, crypto and stocks mixed
   const top = [...assets].sort((a, b) => b.volume_24h - a.volume_24h).slice(0, 24);
   const item = (a: Market) => {
-    const ch = a.change_24h ?? 0;
+    const ch = (a.change_24h ?? 0) / 100;        // the API gives percent
     return `<span class="tk"><img src="/api/logo/${encodeURIComponent(a.asset)}" alt="" loading="lazy" /><b>${esc(a.asset)}</b>
       <span>${px(a.price)}</span><em class="${ch >= 0 ? "up" : "down"}">${ch >= 0 ? "+" : ""}${(ch * 100).toFixed(2)}%</em></span>`;
   };
@@ -115,17 +120,6 @@ async function loadMarkets() {
 }
 
 // ---------------------------------------------------------------- line art
-function curves(ids: string[], w: number, h: number, x1: number, y1: number, fromX = 0) {
-  const n = Math.max(ids.length, 1);
-  return ids.map((id, i) => {
-    const y0 = (h / (n + 1)) * (i + 1);
-    return `<path d="M${fromX} ${y0} C ${x1 * 0.55} ${y0}, ${x1 * 0.6} ${y1}, ${x1} ${y1}" stroke="${color(id)}" />`;
-  }).join("");
-}
-function drawRouterLines(ids: string[]) {
-  const svg = $<SVGSVGElement>(".router-lines");
-  svg.innerHTML = curves(ids, 400, 300, 400, 300 * 0.62);
-}
 function drawFinalLines(ids: string[]) {
   const svg = $<SVGSVGElement>(".final-lines");
   const n = ids.length;

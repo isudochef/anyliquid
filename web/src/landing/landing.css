@@ -57,7 +57,7 @@ img { display: block; }
 .eyebrow b { color: var(--text); font-weight: 600; }
 .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 0 rgba(34,197,94,.6); animation: pulse 2s infinite; flex: none; }
 @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
-h1 { font-size: clamp(42px, 6.2vw, 76px); line-height: 1.02; letter-spacing: -.045em; font-weight: 800; margin: 22px 0 20px; }
+h1 { font-size: clamp(40px, 5.3vw, 68px); text-wrap: balance; line-height: 1.02; letter-spacing: -.045em; font-weight: 800; margin: 22px 0 20px; }
 h2 { font-size: clamp(32px, 4.4vw, 52px); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; margin: 0; }
 h3 { font-size: 20px; letter-spacing: -.015em; margin: 0 0 8px; font-weight: 650; }
 .lede { color: var(--muted); font-size: 19px; line-height: 1.55; max-width: 560px; margin: 0; }
@@ -69,9 +69,6 @@ h3 { font-size: 20px; letter-spacing: -.015em; margin: 0 0 8px; font-weight: 650
 /* live router card */
 .router { position: relative; padding: 22px; border-radius: 28px; background: linear-gradient(180deg, rgba(22,23,33,.92), rgba(13,14,21,.92));
   box-shadow: inset 0 0 0 1px var(--edge), 0 40px 120px rgba(0,0,0,.6), 0 0 0 1px rgba(91,107,255,.08); overflow: hidden; isolation: isolate; }
-.router-lines { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: .5; }
-.router-lines path { fill: none; stroke-width: 1.2; stroke-dasharray: 3 7; animation: flow 1.6s linear infinite; }
-@keyframes flow { to { stroke-dashoffset: -20; } }
 .router-head { display: flex; align-items: center; gap: 12px; }
 .live-tag { display: inline-flex; align-items: center; gap: 7px; font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--up);
   background: rgba(34,197,94,.1); padding: 5px 10px; border-radius: 999px; flex: none; }
@@ -201,8 +198,8 @@ section.problem, section.how, section.benefits, section.receipt-sec, section.faq
 .faq details[open] summary::after { transform: rotate(45deg); }
 .faq details p { margin: 0 0 22px; color: var(--muted); font-size: 17px; line-height: 1.6; max-width: 700px; }
 
-.final { position: relative; text-align: center; padding-top: 140px; padding-bottom: 120px; display: grid; justify-items: center; gap: 36px; isolation: isolate; }
-.final-lines { position: absolute; left: 50%; top: 60px; width: min(900px, 100%); height: 220px; transform: translateX(-50%); z-index: -1; opacity: .6; }
+.final { position: relative; text-align: center; padding-top: 230px; padding-bottom: 120px; display: grid; justify-items: center; gap: 36px; isolation: isolate; }
+.final-lines { position: absolute; left: 50%; top: 70px; width: min(900px, 100%); height: 140px; transform: translateX(-50%); z-index: -1; opacity: .6; }
 .final-lines path { fill: none; stroke-width: 1.5; }
 
 .foot { border-top: 1px solid var(--line); padding-top: 32px; padding-bottom: 48px; display: grid; grid-template-columns: auto 1fr; gap: 40px; align-items: start; }
@@ -228,5 +225,5 @@ section.problem, section.how, section.benefits, section.receipt-sec, section.faq
   .foot { grid-template-columns: 1fr; gap: 16px; } .risk { justify-self: start; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ticker-track, .router-lines path, .pulse { animation: none; }
+  .ticker-track, .pulse { animation: none; }
 }
