@@ -20,17 +20,15 @@ let venues: Venue[] = [];
 // ---------------------------------------------------------------- exchanges
 async function loadVenues() {
   try { venues = (await get<{ venues: Venue[] }>("/api/config")).venues; } catch { return; }
-  // only exchanges any new account can trade on count as live; the rest show as "soon"
-  const live = venues.filter(v => v.open);
-  const soon = venues.length - live.length;
+  venues = venues.filter(v => v.live);
+  const live = venues;
   document.querySelectorAll("[data-venue-count]").forEach(el => { el.textContent = String(live.length); });
-  document.querySelectorAll("[data-venue-soon]").forEach(el => { el.textContent = soon > 0 ? ` · ${soon} more coming` : ""; });
   document.querySelectorAll("[data-venue-list]").forEach(el => { el.textContent = live.slice(0, 3).map(v => v.name).join(", "); });
   $("#venue-strip").innerHTML = venues.map(v => `
-    <span class="venue ${v.open ? "" : "soon"}" style="--c:${color(v.id)}">
-      <img src="${icon(v.id)}" alt="" loading="lazy" /> ${esc(v.name)} ${v.open ? "<i></i>" : "<em>soon</em>"}
+    <span class="venue" style="--c:${color(v.id)}">
+      <img src="${icon(v.id)}" alt="" loading="lazy" /> ${esc(v.name)} <i></i>
     </span>`).join("");
-  $("#chores").innerHTML = venues.filter(v => v.id !== "katana" || v.live).map(v => `
+  $("#chores").innerHTML = venues.map(v => `
     <li><img src="${icon(v.id)}" alt="" loading="lazy" /><b>${esc(v.name)}</b>
       <span>Bridge to ${esc(v.chain)}, deposit, check price</span></li>`).join("");
   drawFinalLines(live.map(v => v.id));
@@ -92,7 +90,7 @@ function bindSeg(sel: string, attr: string, set: (v: string) => void) {
 async function loadMarkets() {
   let assets: Market[] = [];
   try { assets = (await get<{ assets: Market[] }>("/api/markets")).assets; } catch { /* hero still works with BTC */ }
-  const live = new Set(venues.filter(v => v.open).map(v => v.id));
+  const live = new Set(venues.map(v => v.id));
   const multi = (a: Market) => a.venues.filter(v => live.has(v.venue)).length;
   const want = ["BTC", "ETH", "SOL", "HYPE", "GOLD", "NVDA"];
   const picks = want.map(k => assets.find(a => a.asset === k)).filter((a): a is Market => !!a && multi(a) >= 2).slice(0, 5);

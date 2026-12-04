@@ -248,7 +248,7 @@ async def compare(asset: str, size: float = 1000, side: str = "buy"):
 
     async def one(v):
         vm = a.markets[v]
-        if not VENUES[v].live or not open_to(v, {"id": 0}) or not vm.mark or (v in PRICE_CHECKED and _off_price(acc, a.key, v, vm.mark)):
+        if not VENUES[v].live or not vm.mark or (v in PRICE_CHECKED and _off_price(acc, a.key, v, vm.mark)):
             return None
         try:
             book = await hub.book(v, vm.symbol)          # same freshness as a real quote
