@@ -12,6 +12,8 @@ const px = (x: number) => x >= 1000 ? x.toLocaleString("en-US", { maximumFractio
   : x >= 1 ? x.toFixed(x >= 100 ? 2 : 3) : x.toPrecision(4);
 const get = async <T>(path: string): Promise<T> => { const r = await fetch(path); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+const SVG_ICONS = new Set(["lighter", "perpl"]);
+const icon = (v: string) => `/venues/${v}.${SVG_ICONS.has(v) ? "svg" : "png"}`;
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let venues: Venue[] = [];
@@ -60,13 +62,15 @@ function renderBoard(c: Compare) {
     $("#r-foot").innerHTML = "&nbsp;"; return;
   }
   if (ol.children.length !== rows.length || ol.querySelector(".board-empty")) {
-    ol.innerHTML = rows.map(() => `<li class="brow"><span class="dot"></span>${flapGroup("name", NAME_W)}${flapGroup("px", PX_W)}${flapGroup("cost", COST_W)}</li>`).join("");
+    ol.innerHTML = rows.map(() => `<li class="brow"><img class="vlogo" alt="" />${flapGroup("name", NAME_W)}${flapGroup("px", PX_W)}${flapGroup("cost", COST_W)}</li>`).join("");
   }
   const best = rows[0];
   [...ol.children].forEach((li, i) => {
     const r = rows[i];
     li.classList.toggle("best", i === 0);
     (li as HTMLElement).style.setProperty("--c", color(r.venue));
+    const img = li.querySelector("img")!;
+    if (img.dataset.v !== r.venue) { img.dataset.v = r.venue; img.src = icon(r.venue); }
     setFlaps(li.querySelector(".name")!, pad(r.name, NAME_W));
     setFlaps(li.querySelector(".px")!, pad(px(r.price), PX_W, true));
     setFlaps(li.querySelector(".cost")!, pad(i === 0 ? "BEST" : delta(r.cost - best.cost), COST_W, true));
@@ -126,8 +130,9 @@ function drawMap() {
   if (!venues.length || W === mapW) return;
   mapW = W;
   const small = W < 600;
-  const n = venues.length, rowH = small ? 34 : 46, top = 34, g = 10;
-  const sx = small ? 104 : 170, hx = Math.round(W * (small ? 0.74 : 0.64)), ex = W - 26;
+  const R = small ? 12 : 16;
+  const n = venues.length, rowH = small ? 36 : 48, top = 34, g = 10;
+  const sx = small ? 112 : 180, hx = Math.round(W * (small ? 0.74 : 0.64)), ex = W - 26;
   const hy = top + ((n - 1) * rowH) / 2, H = top * 2 + (n - 1) * rowH + 40;
   const lines = venues.map((v, i) => {
     const y = top + i * rowH, hyi = hy + (i - (n - 1) / 2) * g, dx = Math.abs(y - hyi), x1 = hx - 30 - dx;
@@ -137,8 +142,10 @@ function drawMap() {
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Exchanges merging into one route">
     ${lines.map(l => `<path class="ln" data-v="${l.v.id}" d="${l.d}" stroke="${color(l.v.id)}" />`).join("")}
     <path class="trunk" d="M${hx} ${hy} H${ex}" />
-    ${lines.map(l => `<circle class="st" cx="${sx}" cy="${l.y}" r="${small ? 7 : 9}" />
-      <text class="lbl" data-v="${l.v.id}" x="${sx - (small ? 14 : 20)}" y="${l.y + (small ? 5 : 7)}" text-anchor="end" style="font-size:${small ? 15 : 19}px">${esc(l.v.name)}</text>`).join("")}
+    <defs><clipPath id="st-clip" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5" /></clipPath></defs>
+    ${lines.map(l => `<circle class="st" cx="${sx}" cy="${l.y}" r="${R}" />
+      <image href="${icon(l.v.id)}" x="${sx - R + 3}" y="${l.y - R + 3}" width="${2 * R - 6}" height="${2 * R - 6}" clip-path="url(#st-clip)" />
+      <text class="lbl" data-v="${l.v.id}" x="${sx - R - (small ? 8 : 12)}" y="${l.y + (small ? 5 : 7)}" text-anchor="end" style="font-size:${small ? 15 : 19}px">${esc(l.v.name)}</text>`).join("")}
     <rect class="hub" x="${hx - 16}" y="${hy - span / 2 - 16}" width="32" height="${span + 32}" rx="16" />
     ${small ? "" : `<text class="tag" x="${hx}" y="${hy - span / 2 - 28}" text-anchor="middle">Anyliquid</text>`}
     <circle class="hub" cx="${ex}" cy="${hy}" r="${small ? 12 : 15}" style="fill:var(--sign)" />
