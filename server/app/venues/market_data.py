@@ -38,6 +38,7 @@ class VenueMarket:
     max_leverage: float = 10
     min_notional: float = 0
     min_qty: float = 0     # smallest order in coins (limit or lot step, whichever is larger)
+    qty_step: float = 0    # lot step: order sizes are rounded down to a multiple of this
     volume_24h: float = 0
     change_24h: float | None = None  # percent
     hip3: bool = False
@@ -154,9 +155,12 @@ class MarketHub:
                     native=str(info.get("name") or m["id"]),
                     max_leverage=_lev(m, v),
                     min_notional=max(float(((m.get("limits") or {}).get("cost") or {}).get("min") or 0),
-                                     10.0 if v == "hyperliquid" else 0.0),   # HL: $10 minimum order value
+                                     # $10 minimum order value on HL and Pacifica (ccxt reports none
+                                     # for Pacifica: order rejected 2026-12-08, "9.4280 < 10")
+                                     10.0 if v in ("hyperliquid", "pacifica") else 0.0),
                     min_qty=max(float(((m.get("limits") or {}).get("amount") or {}).get("min") or 0),
                                 float((m.get("precision") or {}).get("amount") or 0)),
+                    qty_step=float((m.get("precision") or {}).get("amount") or 0),
                     volume_24h=vol, hip3=hip3)
                 a = assets.setdefault(base, Asset(base))
                 if hip3 or info.get("tradfi"):     # HIP-3 dexes, Arcus equities/ETFs

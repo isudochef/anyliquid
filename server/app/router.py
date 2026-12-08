@@ -12,6 +12,7 @@ The best feasible route wins; the user can override with any other.
 """
 
 import asyncio
+import math
 from dataclasses import asdict, dataclass, field
 
 from . import cash as cash_mod
@@ -110,6 +111,14 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     if vm.min_qty and qty < vm.min_qty * 0.999:
         r.reason = f"minimum order {vm.min_qty:g} {asset} (≈${vm.min_qty * mid:,.0f})"
         return r
+    if vm.min_notional and vm.qty_step:
+        # drivers round the size DOWN to the lot step, which can drop a $10.00 order
+        # under a $10 minimum (Pacifica AAVE: 0.1061 -> 0.10 = $9.43, rejected)
+        sent = math.floor(qty / vm.qty_step + 1e-9) * vm.qty_step
+        if sent * mid < vm.min_notional * 1.002:
+            need = (math.floor(vm.min_notional * 1.002 / mid / vm.qty_step) + 1) * vm.qty_step * mid
+            r.reason = f"minimum order ${vm.min_notional:g} (try ≈${need:,.2f} or more)"
+            return r
     avg, filled = walk_book(asks if side == "buy" else bids, qty)
     if not avg or filled < qty * 0.999:
         r.reason = "book too thin for this size"

@@ -256,7 +256,8 @@ function ExchangesSheet({ pf, cfg, tick, busy, onClose, onSweep, onWithdraw }:
     ...parked.filter(([, x]) => x >= 1).map(([id]) => pf?.parked_exits?.[id])].filter(Boolean) as ExitEst[];
   const sweepFee = exitList.reduce((s, e) => s + e.fee, 0);
   const sweepEta = exitList.reduce((m, e) => Math.max(m, e.eta_s), 0);   // all exchanges move at once
-  const sweepable = venues.reduce((s, v) => s + Math.max(0, v.free - 1.5), 0)
+  // what the server actually sends: all free money on each exchange worth moving (> $1.50)
+  const sweepable = venues.reduce((s, v) => s + (v.free > 1.5 ? v.free : 0), 0)
     + parked.reduce((s, [, x]) => s + (x >= 1 ? x : 0), 0);
   return (
     <Sheet title="Your money" onClose={onClose} tall>
