@@ -119,7 +119,7 @@ h1 .hl { background: var(--sign); padding: 0 .08em; box-decoration-break: clone;
   background: #262626; color: #bdbdbd; font: 700 13px var(--mono); text-transform: uppercase; letter-spacing: .04em;
   box-shadow: inset 0 -3px 0 #0b0b0b; transition: background .12s, color .12s;
 }
-.toggles button img { width: 16px; height: 16px; border-radius: 50%; }
+.toggles button img { width: 16px; height: 16px; border-radius: 50%; background: #121212; }
 .toggles button:hover { color: #fff; }
 .toggles button.on { background: var(--amber); color: var(--ink); box-shadow: inset 0 -3px 0 #c79a12; }
 
@@ -129,8 +129,10 @@ h1 .hl { background: var(--sign); padding: 0 .08em; box-decoration-break: clone;
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background-image: radial-gradient(transparent 55%, rgba(0,0,0,.5) 56%); background-size: 4px 4px;
 }
-.led-track { display: flex; width: max-content; gap: 56px; animation: scroll 80s linear infinite; font: 900 26px/1 var(--dots); color: var(--amber); white-space: nowrap; min-height: 26px; }
-.led-track span { display: inline-flex; gap: 12px; }
+.led-track { display: flex; width: max-content; font: 900 26px/1 var(--dots); color: var(--amber); white-space: nowrap; min-height: 26px; }
+.led-track span { display: inline-flex; gap: 12px; padding-right: 56px; }   /* padding, not gap, so -50% loops seamlessly */
+/* starts only once the prices and the dot font are in: Safari fixes the -50% distance when an animation starts */
+.led-track.run { animation: scroll 80s linear infinite; will-change: transform; }
 .led-track em { font-style: normal; } .led-track .up { color: #3ddc84; } .led-track .down { color: #ff6b4d; }
 @keyframes scroll { to { transform: translateX(-50%); } }
 
@@ -245,6 +247,7 @@ details p { margin: -4px 0 22px; font-size: 17px; color: var(--ink-2); max-width
   .foot { flex-direction: column; gap: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .led-track, .flap.go { animation: none; }
+  .led-track.run, .flap.go { animation: none; }
+  .led { overflow-x: auto; }
   html { scroll-behavior: auto; }
 }

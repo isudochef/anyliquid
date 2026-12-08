@@ -188,7 +188,13 @@ async function loadMarkets() {
     return `<span>${esc(a.asset)} ${px(a.price)} <em class="${ch >= 0 ? "up" : "down"}">${ch >= 0 ? "▲" : "▼"}${Math.abs(ch).toFixed(2)}%</em></span>`;
   };
   const html = top.map(item).join("");
-  if (html) $("#ticker").innerHTML = html + html;   // doubled for a seamless loop
+  if (!html) return;
+  const track = $("#ticker");
+  track.innerHTML = html + html;                    // doubled for a seamless loop
+  // Safari measures the -50% scroll once, when the animation starts: wait for content and font
+  try { await document.fonts.ready; } catch { /* old browsers */ }
+  track.classList.remove("run"); void track.offsetWidth;
+  requestAnimationFrame(() => track.classList.add("run"));
 }
 
 // ---------------------------------------------------------------- boot
