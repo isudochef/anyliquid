@@ -1,4 +1,5 @@
 import "./landing.css";
+import { logoBg } from "../logoTone";
 
 type Venue = { id: string; name: string; chain: string; live: boolean; open?: boolean };
 type Route = { venue: string; name: string; price: number; fee: number; cost: number };
@@ -178,6 +179,10 @@ async function loadMarkets() {
   $("#r-assets").innerHTML = chips.map(a => `<button class="${a === state.asset ? "on" : ""}" data-asset="${esc(a)}">
     <img src="/api/logo/${encodeURIComponent(a)}" alt="" />${esc(a)}</button>`).join("");
   bindToggles("#r-assets", "asset", v => { state.asset = v; });
+  document.querySelectorAll<HTMLImageElement>("#r-assets img").forEach(i => {
+    const set = () => { i.style.background = logoBg(i); };
+    if (i.complete && i.naturalWidth) set(); else i.addEventListener("load", set, { once: true });
+  });
 
   const btc = assets.find(a => a.asset === "BTC");
   if (btc) document.querySelectorAll("[data-btc-px]").forEach(el => { el.textContent = px(btc.price); });

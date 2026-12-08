@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { VENUE_COLORS } from "../format";
+import { logoBg } from "../logoTone";
 
 const VENUE_FILES: Record<string, string> = {
   hyperliquid: "/venues/hyperliquid.png", lighter: "/venues/lighter.svg",
@@ -18,7 +19,8 @@ export function AssetIcon({ asset, size = 20 }: { asset: string; size?: number }
     return <span className="aicon letter" style={style} aria-hidden>{asset.replace(/^1000/, "").slice(0, 3)}</span>;
   }
   return <img className="aicon" style={style} src={`/api/logo/${encodeURIComponent(asset)}`} alt=""
-    loading="lazy" decoding="async" onError={() => setFailed(asset)} />;
+    loading="lazy" decoding="async" onError={() => setFailed(asset)}
+    onLoad={e => { const i = e.currentTarget; i.style.background = logoBg(i); }} />;
 }
 
 export function VenueIcon({ venue, size = 16, title }: { venue: string; size?: number; title?: string }) {
