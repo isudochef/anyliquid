@@ -65,7 +65,7 @@ export function Home({ markets, equity, watch, onOpen, onDeposit, exchanges }:
       {banner && tab !== "watch" && (
         <div className="promo">
           <svg className="promo-art" viewBox="0 0 120 100" aria-hidden>
-            <defs><pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#ffffff14" /></pattern></defs>
+            <defs><pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#12121222" /></pattern></defs>
             <rect width="120" height="100" fill="url(#dots)" />
             <path d="M0 70 C25 70 30 25 55 30 S85 75 100 50 L112 14" stroke="var(--up)" strokeWidth="6" fill="none" strokeLinecap="round" />
             <path d="M0 35 C25 30 35 80 60 70 S90 30 100 60 L106 92" stroke="var(--down)" strokeWidth="6" fill="none" strokeLinecap="round" />

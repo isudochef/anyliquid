@@ -76,9 +76,9 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
   const marks: ChartMark[] = trades.map(o => ({ t: o.created_at, side: o.side === "buy" ? "buy" : "sell" }));
   const entry = p?.entry ?? c?.entry;
   const lines = [
-    ...(entry ? [{ price: entry, title: "Avg. entry", color: "#c9c9d1" }] : []),
-    ...(p?.liq_price ? [{ price: p.liq_price, title: "Liquidation", color: "#f2b84b" }] : []),
-    ...(c ? [{ price: c.exit, title: "Exit", color: "#8b8b97" }] : []),
+    ...(entry ? [{ price: entry, title: "Avg. entry", color: "#3b3934" }] : []),
+    ...(p?.liq_price ? [{ price: p.liq_price, title: "Liquidation", color: "#b7791f" }] : []),
+    ...(c ? [{ price: c.exit, title: "Exit", color: "#6f6a5f" }] : []),
   ];
   const side = p?.side ?? c?.side ?? "long";
 

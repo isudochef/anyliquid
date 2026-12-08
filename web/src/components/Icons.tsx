@@ -91,12 +91,12 @@ export const Ic = {
   mail: ({ size, className }: P) => svg(size, className, <><rect x="3" y="5.5" width="18" height="13" rx="2.5" /><path d="m3.5 7 8.5 6 8.5-6" /></>),
 };
 
-/** Our mark: two offset bars, up and down (long / short). */
+/** Our mark: three exchange lines merging into one route (a yellow stop). */
 export function Logo({ size = 34 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 34 34" aria-label="Anyliquid">
-      <rect x="5" y="9" width="10" height="20" rx="5" fill="#fff" />
-      <rect x="19" y="5" width="10" height="20" rx="5" fill="var(--accent)" />
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-label="Anyliquid">
+      <path d="M8 16c16 0 20 16 32 16M8 32h32M8 48c16 0 20-16 32-16" stroke="#efe9dc" strokeWidth="6" fill="none" strokeLinecap="round" />
+      <circle cx="47" cy="32" r="8" fill="#ffc72c" stroke="#efe9dc" strokeWidth="3" />
     </svg>
   );
 }

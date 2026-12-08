@@ -191,7 +191,7 @@ async function boot() {
           embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" },
             solana: { createOnLogin: "users-without-wallets" }, showWalletUIs: false },
           defaultChain: arbitrum, supportedChains: [arbitrum, bsc, monad, robinhood, rise, base, katana],
-          appearance: { theme: "dark" },
+          appearance: { theme: "#efe9dc", accentColor: "#121212" },
         }}>
           <PrivyGate cfg={cfg} />
         </PrivyProvider>

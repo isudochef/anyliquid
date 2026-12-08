@@ -60,7 +60,7 @@ export function PriceChart({ asset, live, lines, marks, initialRange, compact }:
     const c = createChart(el.current, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: muted,
-        fontFamily: "Inter, system-ui, sans-serif", fontSize: 12, attributionLogo: false } as any,
+        fontFamily: "IBM Plex Mono, ui-monospace, monospace", fontSize: 12, attributionLogo: false } as any,
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.08 } },
       timeScale: { borderVisible: false, visible: true, rightOffset: 6, timeVisible: true, secondsVisible: false,
@@ -69,8 +69,8 @@ export function PriceChart({ asset, live, lines, marks, initialRange, compact }:
           : type === 1 ? F.my.format(d(t)) : type === 2 ? F.dm.format(d(t)) : F.hm.format(d(t)) },
       localization: { timeFormatter: (t: Time) => (STEP[ivl.current] >= 86400 ? F.hoverDay : F.hover).format(d(t)) },
       crosshair: { mode: CrosshairMode.Magnet,
-        vertLine: { color: "#ffffff33", labelBackgroundColor: "#22222c" },
-        horzLine: { color: "#ffffff33", labelBackgroundColor: "#22222c" } },
+        vertLine: { color: "#12121255", labelBackgroundColor: "#121212" },
+        horzLine: { color: "#12121255", labelBackgroundColor: "#121212" } },
       handleScale: { axisPressedMouseMove: false, mouseWheel: false, pinch: true },
       handleScroll: { vertTouchDrag: false },
     });

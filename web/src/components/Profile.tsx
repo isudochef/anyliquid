@@ -230,7 +230,7 @@ function ReceiveSheet({ address, fromExchange, onBack, onClose }:
   const [qr, setQr] = useState<string | null>(null);
   const copy = useCopy();
   useEffect(() => {
-    QRCode.toDataURL(address, { margin: 0, width: 440, color: { dark: "#f5f5f7", light: "#00000000" }, errorCorrectionLevel: "M" })
+    QRCode.toDataURL(address, { margin: 0, width: 440, color: { dark: "#121212", light: "#00000000" }, errorCorrectionLevel: "M" })
       .then(setQr).catch(() => {});
   }, [address]);
   return (
