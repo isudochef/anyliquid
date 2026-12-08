@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type Action, type Config, type Job } from "../api";
 import { px, signedUsd, usd } from "../format";
 import { AssetAvatar, Ic, VenueIcon } from "./Icons";
-import { Button, Spinner } from "./ui";
+import { Button, Spinner, useSheet } from "./ui";
 
 export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDismiss: () => void }) {
   const [details, setDetails] = useState(false);
@@ -64,6 +64,8 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
     },
   });
   const inFlight = !done && !failed;
+  // pulling the sheet down tucks a running job into the mini bar, or dismisses a finished one
+  const sheet = useSheet(inFlight ? () => setMini(true) : onDismiss);
 
   if (mini && inFlight) return (
     <button className="job-mini" onClick={() => setMini(false)} {...swipe("up", () => setMini(false))}
@@ -76,10 +78,9 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
   );
 
   return (
-    <div className="sheet-backdrop soft" onClick={inFlight ? () => setMini(true) : onDismiss}>
-      <div className="bsheet job" onClick={e => e.stopPropagation()} role="status"
-        {...(inFlight ? swipe("down", () => setMini(true)) : {})}>
-        <div className="grabber top" />
+    <div className="sheet-backdrop soft" ref={sheet.backRef} onClick={sheet.close}>
+      <div className="bsheet job" ref={sheet.sheetRef} onClick={e => e.stopPropagation()} role="status">
+        <button className="grabber top" onClick={sheet.close} aria-label={inFlight ? "Minimise" : "Close"} />
         <div className="job-art">
           {asset ? <AssetAvatar asset={asset} venues={[]} size={72} /> : <span className="cash-ic lg"><Ic.dollar size={34} /></span>}
           <span className={`job-badge ${done ? "ok" : failed ? "bad" : ""}`}>

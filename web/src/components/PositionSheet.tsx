@@ -7,7 +7,7 @@ import { useLive } from "./AssetScreen";
 import { Change, type Tradable } from "./Home";
 import { AssetAvatar, Ic } from "./Icons";
 import { PriceChart, rangeFor, type ChartMark } from "./PriceChart";
-import { Spinner, useToast } from "./ui";
+import { Spinner, useSheet, useToast } from "./ui";
 
 const Pct = ({ v }: { v: number | null | undefined }) => v == null ? null
   : <span className={`chg ${v >= 0 ? "up" : "down"}`}><i>{v >= 0 ? "▲" : "▼"}</i>{Math.abs(v).toFixed(2)}%</span>;
@@ -58,11 +58,12 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
   const [txOpen, setTxOpen] = useState(false);
   const snap = useLive(asset);
   const toast = useToast();
+  const sheet = useSheet(onDismiss);
   useEffect(() => { api<History>("/history").then(setHist).catch(() => {}); }, [p?.size]);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onDismiss();
+    const k = (e: KeyboardEvent) => e.key === "Escape" && sheet.close();
     addEventListener("keydown", k); return () => removeEventListener("keydown", k);
-  }, []);
+  }, [sheet.close]);
 
   const vs = snap?.venues ?? [];
   const live = vs.find(v => v.venue === venue)?.stats?.mark ?? vs.find(v => v.stats?.mark)?.stats?.mark
@@ -92,9 +93,9 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
   };
 
   return (
-    <div className="sheet-backdrop" onClick={onDismiss}>
-      <div className="bsheet pos-sheet" onClick={e => e.stopPropagation()} role="dialog" aria-label={`${asset} position`}>
-        <button className="grabber top" onClick={onDismiss} aria-label="Close" />
+    <div className="sheet-backdrop" ref={sheet.backRef} onClick={sheet.close}>
+      <div className="bsheet pos-sheet" ref={sheet.sheetRef} onClick={e => e.stopPropagation()} role="dialog" aria-label={`${asset} position`}>
+        <button className="grabber top" onClick={sheet.close} aria-label="Close" />
         <div className="ps-head">
           <button className="ps-asset" onClick={() => onAsset(asset)}>
             <AssetAvatar asset={asset} venues={[venue]} size={60} />

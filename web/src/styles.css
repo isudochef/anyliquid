@@ -702,3 +702,43 @@ body { background-image: radial-gradient(rgba(18,18,18,.05) 1px, transparent 1px
 /* header + market tabs stick as one block, so nothing shows between them */
 .home-sticky { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: 0 -16px; padding: 0 16px; }
 .home-sticky .home-top, .home-sticky .tabs3 { position: static; }
+
+/* ---------- touch + motion polish ---------- */
+button, a, summary, [role="button"] { touch-action: manipulation; }
+body:has(.sheet-backdrop) { overflow: hidden; }          /* the page doesn't scroll behind a popup */
+
+/* sheets slide up from the bottom edge, iOS-style, and slide away on close */
+.tsheet, .bsheet { animation: sheet-in .38s cubic-bezier(.32,.72,0,1); overscroll-behavior: contain; will-change: transform; }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+.sheet-backdrop { animation: fade .25s ease-out; transition: background-color .24s ease; }
+.sheet-backdrop.closing { background-color: transparent !important; }
+.sheet-backdrop[style*="--pull"] { background-color: rgba(18, 18, 18, calc(.5 * (1 - var(--pull)))); }
+
+/* the grabber is a full-width, thumb-sized handle with the bar drawn in it */
+.grabber.top { display: block; position: relative; width: 100%; height: 30px; margin: 0 0 8px; padding: 0;
+  background: transparent; border: 0; border-radius: 0; cursor: grab; }
+.grabber.top::before { content: ""; position: absolute; left: 50%; top: 11px; width: 44px; height: 5px; margin-left: -22px;
+  border-radius: 3px; background: var(--edge); opacity: .85; transition: width .2s ease, opacity .2s ease; }
+.grabber.top:active::before { width: 56px; margin-left: -28px; opacity: 1; }
+
+/* thumb-sized targets inside popups */
+.bsheet-head .ib-plain { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+.link-btn { min-height: 40px; }
+
+/* pressed states: quick and tactile */
+.arow, .prow, .vrow2, .opt, .tabs3 button, .seg button, .chips button, .dock button, .ib, .icon-btn, .keypad button {
+  transition: transform .12s ease, background-color .15s ease, color .15s ease, border-color .2s ease, box-shadow .12s ease; }
+.arow:active, .prow:active, .vrow2:active { background: var(--surface-2); box-shadow: 0 0 0 8px var(--surface-2); }
+.arow, .prow, .vrow2 { border-radius: 12px; }
+.icon-btn:active, .dock button:active, .seg button:active, .chips button:active { transform: scale(.94); }
+.keypad button:active { transform: scale(.96); }
+
+/* screens fade in when you switch tabs (opacity only: keeps fixed popups positioned) */
+.screen { animation: screen-in .22s ease-out; }
+@keyframes screen-in { from { opacity: 0; } }
+.toast { animation: drop .28s cubic-bezier(.32,.72,0,1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tsheet, .bsheet, .screen, .toast, .sheet-backdrop { animation: none; }
+  * { transition-duration: 0s !important; }
+}

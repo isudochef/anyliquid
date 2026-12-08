@@ -44,18 +44,106 @@ export function OptionCard({ title, tag, detail, icon, onClick, disabled }:
   );
 }
 
+// ---- bottom sheets: drag to dismiss + animated close ------------------------
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Is everything between `el` and the sheet scrolled to its top? */
+function atTop(el: Element | null, stop: HTMLElement) {
+  for (let n = el; n && n !== stop.parentElement; n = n.parentElement) {
+    if (n instanceof HTMLElement && n.scrollTop > 0 && n.scrollHeight > n.clientHeight) return false;
+  }
+  return true;
+}
+
+/** Wires a bottom sheet: pull it down to dismiss (it follows the finger),
+ *  and `close()` slides it away before calling onClose. */
+export function useSheet(onClose: () => void) {
+  const cb = useRef(onClose); cb.current = onClose;
+  const back = useRef<HTMLDivElement | null>(null);
+  const sheet = useRef<HTMLDivElement | null>(null);
+  const closing = useRef(false);
+
+  const close = useCallback((fromDrag = false) => {
+    const s = sheet.current, b = back.current;
+    if (closing.current) return;
+    if (!s || !b || calm()) { cb.current(); return; }
+    closing.current = true;
+    s.style.animation = "none";
+    s.style.transition = `transform ${fromDrag ? .2 : .24}s cubic-bezier(.4,0,1,1)`;
+    s.style.transform = "translateY(105%)";
+    b.classList.add("closing");
+    setTimeout(() => {
+      closing.current = false;
+      cb.current();
+      s.style.transition = s.style.transform = s.style.animation = "";
+      b.classList.remove("closing");
+    }, fromDrag ? 190 : 230);
+  }, []);
+
+  const detach = useRef<(() => void) | null>(null);
+  const sheetRef = useCallback((el: HTMLDivElement | null) => {
+    detach.current?.(); detach.current = null;
+    sheet.current = el;
+    if (!el) return;
+    let d: { x: number; y: number; dy: number; on: boolean | null; lt: number; ly: number; v: number } | null = null;
+    const start = (e: TouchEvent) => {
+      if (closing.current || e.touches.length > 1) return;
+      if ((e.target as Element).closest("canvas, input, textarea, select, .slide, [data-nodrag]")) return;
+      const t = e.touches[0];
+      d = { x: t.clientX, y: t.clientY, dy: 0, on: null, lt: e.timeStamp, ly: t.clientY, v: 0 };
+    };
+    const move = (e: TouchEvent) => {
+      if (!d) return;
+      const t = e.touches[0], dy = t.clientY - d.y, dx = t.clientX - d.x;
+      if (d.on === null) {
+        if (Math.abs(dy) < 6 && Math.abs(dx) < 6) return;
+        // only a downward, mostly vertical pull that starts with the content at its top
+        d.on = dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.2 && atTop(e.target as Element, el);
+        if (!d.on) { d = null; return; }
+        el.style.animation = "none"; el.style.transition = "none";
+      }
+      e.preventDefault();                                  // the sheet moves, not the page
+      const dt = Math.max(1, e.timeStamp - d.lt);
+      d.v = (t.clientY - d.ly) / dt; d.lt = e.timeStamp; d.ly = t.clientY;
+      d.dy = Math.max(0, dy);
+      el.style.transform = `translateY(${d.dy}px)`;
+      back.current?.style.setProperty("--pull", String(Math.min(1, d.dy / el.offsetHeight)));
+    };
+    const end = () => {
+      if (!d?.on) { d = null; return; }
+      const far = d.dy > Math.min(140, el.offsetHeight * 0.3), flick = d.dy > 24 && d.v > 0.5;
+      d = null;
+      back.current?.style.removeProperty("--pull");
+      if (far || flick) { close(true); return; }
+      el.style.transition = "transform .32s cubic-bezier(.32,.72,0,1)";   // settle back
+      el.style.transform = "";
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
+    detach.current = () => {
+      el.removeEventListener("touchstart", start); el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end); el.removeEventListener("touchcancel", end);
+    };
+  }, [close]);
+
+  const closeNow = useCallback(() => close(), [close]);
+  return { backRef: back, sheetRef, close: closeNow };
+}
+
 /** Bottom sheet: grabber, centered title, optional back chevron. Tap outside to close. */
 export function Sheet({ title, subtitle, onClose, onBack, children, tall }:
   { title?: string; subtitle?: React.ReactNode; onClose: () => void; onBack?: () => void;
     children: React.ReactNode; tall?: boolean }) {
+  const { backRef, sheetRef, close } = useSheet(onClose);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => e.key === "Escape" && close();
     addEventListener("keydown", k); return () => removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [close]);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className={`bsheet ${tall ? "tall" : ""}`} onClick={e => e.stopPropagation()} role="dialog" aria-label={title}>
-        <button className="grabber top" onClick={onClose} aria-label="Close" />
+    <div className="sheet-backdrop" ref={backRef} onClick={close}>
+      <div className={`bsheet ${tall ? "tall" : ""}`} ref={sheetRef} onClick={e => e.stopPropagation()} role="dialog" aria-label={title}>
+        <button className="grabber top" onClick={close} aria-label="Close" />
         {(title || onBack) && (
           <div className="bsheet-head">
             {onBack ? <button className="ib-plain" onClick={onBack} aria-label="Back"><Ic.back size={24} /></button> : <span />}

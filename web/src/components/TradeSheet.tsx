@@ -3,6 +3,7 @@ import { api, type Config, type Job, type Quote, type Route } from "../api";
 import { compact, eta, px, usd } from "../format";
 import { AssetAvatar, Ic, VenueIcon } from "./Icons";
 import type { Tradable } from "./Home";
+import { useSheet } from "./ui";
 
 const allIn = (r: Route) => r.total_cost + r.price_diff;
 const LEVS = [1, 2, 3, 5, 10, 20, 25, 40, 50];
@@ -44,6 +45,7 @@ function SlideToConfirm({ label, ready, side, onConfirm }:
 export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, onDeposit }:
   { m: Tradable; side: "buy" | "sell"; cfg: Config; available: number; oi: number | null; live: number;
     onJob: (j: Job) => void; onClose: () => void; onDeposit: () => void }) {
+  const sheet = useSheet(onClose);
   const maxLev = Math.max(1, Math.floor(m.lev));
   const [size, setSize] = useState("0");
   const [lev, setLev] = useState(Math.min(10, maxLev));
@@ -103,9 +105,9 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
   };
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="tsheet" onClick={e => e.stopPropagation()}>
-        <div className="grabber top" onClick={onClose} />
+    <div className="sheet-backdrop" ref={sheet.backRef} onClick={sheet.close}>
+      <div className="tsheet" ref={sheet.sheetRef} onClick={e => e.stopPropagation()}>
+        <button className="grabber top" onClick={sheet.close} aria-label="Close" />
         <header className="ts-head">
           <AssetAvatar asset={m.asset} venues={m.tradable} size={52} />
           <div>

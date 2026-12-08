@@ -3,6 +3,7 @@ import { api, type Config, type History, type Position } from "../api";
 import { px, signedUsd, usd } from "../format";
 import { AssetAvatar, Ic } from "./Icons";
 import { ClosedRow, PositionRow, type SheetTarget } from "./PositionSheet";
+import { useSheet } from "./ui";
 
 const coins = (n: number, asset: string) =>
   `${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: Math.abs(n) >= 100 ? 1 : Math.abs(n) >= 1 ? 3 : 5 })} ${asset}`;
@@ -55,6 +56,7 @@ export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onClose
   useEffect(() => { if (tab !== "open") api<History>("/history").then(setHist).catch(() => {}); },
     [tab, positions.length]);
   const [confirm, setConfirm] = useState(false);
+  const confirmSheet = useSheet(() => setConfirm(false));
   const rows = useMemo(() => [...positions].sort((a, b) =>
     sort === "pnl" ? b.upnl - a.upnl : sort === "asset" ? a.asset.localeCompare(b.asset) : b.notional - a.notional),
   [positions, sort]);
@@ -94,13 +96,13 @@ export function PositionsScreen({ positions, cfg, busy, onOpen, onClose, onClose
         <div>No open positions</div><div className="muted small">Open a long or short from any market. Every position shows up here.</div></div>}
 
       {confirm && (
-        <div className="sheet-backdrop" onClick={() => setConfirm(false)}>
-          <div className="tsheet confirm" onClick={e => e.stopPropagation()}>
-            <div className="grabber top" />
+        <div className="sheet-backdrop" ref={confirmSheet.backRef} onClick={confirmSheet.close}>
+          <div className="tsheet confirm" ref={confirmSheet.sheetRef} onClick={e => e.stopPropagation()}>
+            <button className="grabber top" onClick={confirmSheet.close} aria-label="Close" />
             <h2>Close all {positions.length} positions?</h2>
             <p className="muted">Each one closes at market on its exchange, one after another. Unrealized PnL of <b className={t.upnl >= 0 ? "up" : "down"}>{signedUsd(t.upnl)}</b> becomes realized; the collateral stays on each exchange as free balance.</p>
             <div className="cta static">
-              <button className="cta-ghost" onClick={() => setConfirm(false)}>Cancel</button>
+              <button className="cta-ghost" onClick={confirmSheet.close}>Cancel</button>
               <button className="cta-short" onClick={() => { setConfirm(false); onCloseAll(rows); }}>Close all</button>
             </div>
           </div>
