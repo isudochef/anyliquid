@@ -684,7 +684,7 @@ body { background-image: radial-gradient(rgba(18,18,18,.05) 1px, transparent 1px
 .steps .dot { background: var(--dim); }
 
 /* login */
-.login-mark { background: var(--text); border: 0; box-shadow: var(--shadow); border-radius: 22px; }
+.login-mark { background: none; border: 0; border-radius: 22px; box-shadow: 6px 6px 0 rgba(18,18,18,.25); }
 .login-hero p { color: var(--ink-2); }
 
 /* profile */

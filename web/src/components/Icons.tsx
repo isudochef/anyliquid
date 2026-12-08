@@ -95,8 +95,11 @@ export const Ic = {
 export function Logo({ size = 34 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-label="Anyliquid">
-      <path d="M8 16c16 0 20 16 32 16M8 32h32M8 48c16 0 20-16 32-16" stroke="#efe9dc" strokeWidth="6" fill="none" strokeLinecap="round" />
-      <circle cx="47" cy="32" r="8" fill="#ffc72c" stroke="#efe9dc" strokeWidth="3" />
+      <rect width="64" height="64" rx="16" fill="#121212" />
+      <g transform="translate(7 6.4) scale(.8)">
+        <path d="M8 16c16 0 20 16 32 16M8 32h32M8 48c16 0 20-16 32-16" stroke="#efe9dc" strokeWidth="6" fill="none" strokeLinecap="round" />
+        <circle cx="47" cy="32" r="8" fill="#ffc72c" stroke="#efe9dc" strokeWidth="3" />
+      </g>
     </svg>
   );
 }

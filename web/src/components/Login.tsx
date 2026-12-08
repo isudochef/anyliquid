@@ -9,7 +9,7 @@ export const APP_NAME = "Anyliquid";
 function Hero() {
   return (
     <div className="login-hero">
-      <div className="login-mark"><Logo size={56} /></div>
+      <div className="login-mark"><Logo size={88} /></div>
       <h1>Trade any market,<br />long or short</h1>
       <p>Crypto, stocks and gold with up to 50x. One balance, and every order goes to the exchange with the best price.</p>
     </div>
@@ -97,7 +97,7 @@ export function SettingUp({ error, onRetry, onSignOut }:
   { error?: string | null; onRetry?: () => void; onSignOut?: () => void }) {
   return (
     <div className="login center">
-      <div className="login-mark"><Logo size={56} /></div>
+      <div className="login-mark"><Logo size={88} /></div>
       {error ? <>
         <h2>Something went wrong</h2>
         <p className="muted">{error}</p>
