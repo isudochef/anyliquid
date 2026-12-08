@@ -147,9 +147,9 @@ export function ProfileAvatar({ address, size = 96, src }: { address: string; si
       <img src={src} alt="" width={size} height={size} className="pavatar-img" /></span>);
   return (
     <span className="pavatar" style={{ width: size, height: size, background: bg }}>
-      <svg width={size * .62} height={size * .62} viewBox="0 0 34 34" aria-hidden>
-        <rect x="5" y="9" width="10" height="20" rx="5" fill="#0b0b12" />
-        <rect x="19" y="5" width="10" height="20" rx="5" fill="#fff" />
+      <svg width={size * .6} height={size * .6} viewBox="0 0 64 64" aria-hidden>
+        <path d="M6 16c16 0 20 16 32 16M6 32h32M6 48c16 0 20-16 32-16" stroke="#121212" strokeWidth="6" fill="none" strokeLinecap="round" />
+        <circle cx="46" cy="32" r="9" fill="#fffdf7" stroke="#121212" strokeWidth="4" />
       </svg>
     </span>
   );
