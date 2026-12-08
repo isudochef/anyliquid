@@ -30,7 +30,7 @@ import traceback
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-from . import cash, history, rails, router
+from . import cash, history, minimums, rails, router
 from .accounts import Accounts
 from .auth import encrypt, new_agent_key
 from .config import settings
@@ -177,10 +177,37 @@ class JobRunner:
 
     # ==== trade ==========================================================
     async def _trade(self, j: Job) -> dict:
+        """Trade on the chosen (or cheapest) exchange. If the exchange says the
+        order is too small, remember its minimum (minimums.py) and, unless the
+        user picked that exchange, retry once on the next cheapest one."""
+        p = j.params
+        picked = p.get("venue")
+        for attempt in (1, 2):
+            out = await self._trade_once(j, picked, "" if attempt == 1 else "_2")
+            if "error" not in out:
+                return out
+            venue, err, s_ord = out["venue"], out["error"], out["step"]
+            if not minimums.is_too_small(err):
+                raise JobFailed(f"order rejected: {err}")
+            minimums.learn(venue, p["asset"], err, out["notional"])
+            if picked or attempt == 2:
+                raise JobFailed(f"order rejected: {err}")
+            # money already moved there stays as free balance; the next quote
+            # skips this exchange for this size and can pull from it if needed
+            s_ord["status"], s_ord["detail"] = "failed", f"Too small for {VENUES[venue].name}: trying the next cheapest"
+            cash.release_venue(j.user["id"], venue, j.id)
+            j.params["venue"] = None
+            j.save()
+        raise JobFailed("order rejected")       # unreachable
+
+    async def _trade_once(self, j: Job, picked: str | None, tag: str) -> dict:
         p, user = j.params, j.user
         async with cash.funding_lock(user["id"]):
             q = await router.quote(self.acc, user, p["asset"], p["side"], p["margin"], p["leverage"])
-            venue = p.get("venue") or q["best"]
+            venue = picked or q["best"]
+            if not venue:
+                raise JobFailed(next((f"{x['venue_name']}: {x['reason']}" for x in q["routes"] if x.get("reason")),
+                                     f"no exchange can take this {p['asset']} order"))
             r = next((x for x in q["routes"] if x["venue"] == venue), None)
             if not r:
                 raise JobFailed(f"{p['asset']} has no route on {venue}")
@@ -191,15 +218,15 @@ class JobRunner:
             name = VENUES[venue].name
             early = settings.live and r["needs_onboarding"] and \
                 self.acc.driver(venue).onboard_before_funding
-            s_onb_early = j.step("onboard", f"Enabling trading on {name}") if early else None
-            s_pulls = [(j.step(f"pull_{src['venue']}", f"Moving ${src['send']:,.2f} from "
+            s_onb_early = j.step("onboard" + tag, f"Enabling trading on {name}") if early else None
+            s_pulls = [(j.step(f"pull_{src['venue']}{tag}", f"Moving ${src['send']:,.2f} from "
                                                        f"{src['name']} to cash", src["eta_s"]), src)
                        for src in r.get("sources") or []] if r["shortfall"] > 0 else []
-            s_fund = j.step("fund", f"Preparing your account on {name}",
+            s_fund = j.step("fund" + tag, f"Preparing your account on {name}",
                             r["rail"]["eta_s"] if r["rail"] else None) if r["shortfall"] > 0 else None
-            s_onb = j.step("onboard", f"Enabling trading on {name}") \
+            s_onb = j.step("onboard" + tag, f"Enabling trading on {name}") \
                 if r["needs_onboarding"] and not early else None
-            s_ord = j.step("order", f"{'Long' if p['side'] == 'buy' else 'Short'} {p['asset']} "
+            s_ord = j.step("order" + tag, f"{'Long' if p['side'] == 'buy' else 'Short'} {p['asset']} "
                                     f"{p['leverage']:g}x on {name}")
             j.save()
             if s_onb_early:
@@ -215,7 +242,7 @@ class JobRunner:
         fill = await self._place(user, venue, p["asset"], p["side"], r["qty"], p["leverage"], False)
         self._record_order(user, j, venue, p["asset"], p["side"], fill, False, p["leverage"])
         if not fill.ok:
-            raise JobFailed(f"order rejected: {fill.error}")
+            return {"venue": venue, "error": fill.error or "", "step": s_ord, "notional": r["notional"]}
         j.done(s_ord, f"Filled {fill.size:.6g} @ {fill.avg_px:,.6g}")
         return {"venue": venue, "size": fill.size, "avg_px": fill.avg_px,
                 "fee": fill.fee + fill.builder_fee, "notional": fill.size * fill.avg_px}

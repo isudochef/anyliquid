@@ -16,6 +16,7 @@ import math
 from dataclasses import asdict, dataclass, field
 
 from . import cash as cash_mod
+from . import minimums
 from . import rails
 from .accounts import Accounts
 from .config import settings
@@ -111,13 +112,16 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     if vm.min_qty and qty < vm.min_qty * 0.999:
         r.reason = f"minimum order {vm.min_qty:g} {asset} (≈${vm.min_qty * mid:,.0f})"
         return r
-    if vm.min_notional and vm.qty_step:
+    # published minimum, or one learned from an earlier "too small" rejection
+    floor_usd = max(vm.min_notional or 0.0, minimums.get(venue, asset))
+    if floor_usd:
         # drivers round the size DOWN to the lot step, which can drop a $10.00 order
         # under a $10 minimum (Pacifica AAVE: 0.1061 -> 0.10 = $9.43, rejected)
-        sent = math.floor(qty / vm.qty_step + 1e-9) * vm.qty_step
-        if sent * mid < vm.min_notional * 1.002:
-            need = (math.floor(vm.min_notional * 1.002 / mid / vm.qty_step) + 1) * vm.qty_step * mid
-            r.reason = f"minimum order ${vm.min_notional:g} (try ≈${need:,.2f} or more)"
+        step = vm.qty_step or 0.0
+        sent = math.floor(qty / step + 1e-9) * step if step else qty
+        if sent * mid < floor_usd * 1.002:
+            need = ((math.floor(floor_usd * 1.002 / mid / step) + 1) * step * mid) if step else floor_usd * 1.002
+            r.reason = f"minimum order ${floor_usd:,.2f} (try ≈${need:,.2f} or more)"
             return r
     avg, filled = walk_book(asks if side == "buy" else bids, qty)
     if not avg or filled < qty * 0.999:

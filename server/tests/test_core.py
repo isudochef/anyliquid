@@ -683,3 +683,56 @@ def test_job_wallet_prompts_take_turns():
         return await t1, await t2
     r1, r2 = asyncio.run(run())
     assert seen == [1, 2] and r1 == {"ok": 1} and r2 == {"ok": 2}
+
+
+def test_minimums_learned_from_rejections():
+    from app import minimums
+    pac = ('pacifica {"success":false,"error":"Order amount too low for 7gheRH54yuCz9tdTnPB5EF1Uzv6T8LAMoGQqx5mJ9hLU: '
+           '9.4280 < 10","error_id":"invalid_amount"}')
+    assert minimums.is_too_small(pac)
+    assert minimums.is_too_small("Perpl refused the order: order under the minimum")
+    assert not minimums.is_too_small("Perpl refused the order: last exec block too high")
+    assert minimums.learn("pacifica", "AAVE", pac, 10.0) == 10.0          # stated limit
+    assert minimums.learn("perpl", "ETH", "order under the minimum", 8.0) == pytest.approx(8.4)
+    assert minimums.learn("perpl", "ETH", "order under the minimum", 5.0) == pytest.approx(8.4)  # never lowers
+    assert minimums.get("perpl", "ETH") == pytest.approx(8.4) and minimums.get("perpl", "BTC") == 0
+
+
+def _runner_with_attempts(monkeypatch, outcomes):
+    from app import jobs
+    runner = jobs.JobRunner(acc=None)
+    calls = []
+
+    async def fake_once(j, picked, tag):
+        calls.append((picked, tag))
+        return outcomes[len(calls) - 1](j, picked)
+
+    monkeypatch.setattr(runner, "_trade_once", fake_once)
+    return runner, calls
+
+
+def test_trade_retries_once_when_order_too_small(monkeypatch):
+    from app import jobs, minimums
+    small = lambda j, picked: {"venue": "pacifica", "error": "Order amount too low: 9.4280 < 10",
+                               "step": j.step("order", "Long SOL 10x on Pacifica"), "notional": 10.0}
+    ok = lambda j, picked: {"venue": "lighter", "size": 0.1}
+    runner, calls = _runner_with_attempts(monkeypatch, [small, ok])
+    j = jobs.Job({"id": 1}, "trade", {"asset": "SOL", "side": "buy", "margin": 1, "leverage": 10})
+    out = asyncio.run(runner._trade(j))
+    assert out["venue"] == "lighter" and calls == [(None, ""), (None, "_2")]
+    assert j.steps[0]["status"] == "failed" and "trying the next cheapest" in j.steps[0]["detail"]
+    assert minimums.get("pacifica", "SOL") == 10.0
+
+    # a venue the user picked is never swapped for another
+    runner, calls = _runner_with_attempts(monkeypatch, [small, ok])
+    j = jobs.Job({"id": 1}, "trade", {"asset": "SOL", "side": "buy", "margin": 1, "leverage": 10, "venue": "pacifica"})
+    with pytest.raises(jobs.JobFailed):
+        asyncio.run(runner._trade(j))
+    assert len(calls) == 1
+
+    # other rejections fail straight away
+    other = lambda j, picked: {"venue": "aster", "error": "price moved", "step": j.step("order", "x"), "notional": 10.0}
+    runner, calls = _runner_with_attempts(monkeypatch, [other, ok])
+    with pytest.raises(jobs.JobFailed):
+        asyncio.run(runner._trade(jobs.Job({"id": 1}, "trade", {"asset": "SOL", "side": "buy", "margin": 1, "leverage": 10})))
+    assert len(calls) == 1
