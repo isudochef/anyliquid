@@ -585,8 +585,8 @@ body { background-image: radial-gradient(rgba(18,18,18,.05) 1px, transparent 1px
 
 /* rules + lists */
 .about div, .money-row, .set-row, .tx, .job-moved-row, th, td { border-bottom-color: var(--line); }
-.aicon { background: #121212; box-shadow: 0 0 0 2px var(--edge); }
-.aicon.letter { background: #121212; color: var(--sign); }
+.aicon { background: #9c968a; box-shadow: 0 0 0 2px var(--edge); }
+.aicon.letter { background: #9c968a; color: #121212; }
 .vlogo { background: var(--surface); box-shadow: 0 0 0 2px var(--edge); }
 .vbadge { box-shadow: 0 0 0 2px var(--bg); }
 
