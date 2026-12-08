@@ -742,3 +742,8 @@ body:has(.sheet-backdrop) { overflow: hidden; }          /* the page doesn't scr
   .tsheet, .bsheet, .screen, .toast, .sheet-backdrop { animation: none; }
   * { transition-duration: 0s !important; }
 }
+
+/* exchange picker: every row shows the same number (total cost), so they compare at a glance */
+.pop-title span { float: right; font-size: 12px; color: var(--muted); }
+.pop-cost { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.pop-row.on .pop-cost { color: var(--up); }

@@ -70,7 +70,6 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
     return () => { on = false; clearTimeout(t); clearInterval(r); };
   }, [m.asset, side, n, lev]);
 
-  const best = quote?.routes.find(r => r.venue === quote.best) ?? null;
   const chosen = quote?.routes.find(r => r.venue === (venue ?? quote.best)) ?? null;
   const entry = chosen?.price ?? live;
   const liq = n > 0 ? entry * (side === "buy" ? 1 - 0.9 / lev : 1 + 0.9 / lev) : null;
@@ -125,15 +124,16 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
 
         {panel === "venue" && (
           <div className="pop">
-            <div className="pop-title">Where to trade {n > 0 ? "" : "(enter a size to compare)"}</div>
-            {(quote?.routes ?? m.tradable.map(v => ({ venue: v, venue_name: cfg.venues.find(x => x.id === v)?.name ?? v } as Route))).map(r => (
+            <div className="pop-title">{n > 0 ? <>Where to trade <span>Total cost · fees + price</span></> : "Where to trade (enter a size to compare)"}</div>
+            {(quote?.routes ?? m.tradable.map(v => ({ venue: v, venue_name: cfg.venues.find(x => x.id === v)?.name ?? v } as Route)))
+              .filter(r => r.reason !== "paper-only in this build").map(r => (
               <button key={r.venue} className={`pop-row ${r.venue === shownVenue ? "on" : ""}`} disabled={quote ? !r.feasible : false}
                 onClick={() => { setVenue(r.venue === quote?.best ? null : r.venue); setPanel(null); }}>
                 <VenueIcon venue={r.venue} size={22} />
                 <span className="grow">{r.venue_name}{r.venue === quote?.best && <span className="best">Best</span>}
                   {r.tags?.includes("invite-code") && <span className="muted small">invite code</span>}</span>
                 {quote && (r.feasible
-                  ? <span className="muted small">{best && r.venue !== best.venue ? `+${usd(allIn(r) - allIn(best), 3)}` : `fees ${usd(r.total_cost, 3)}`} · {eta(r.eta_s)}</span>
+                  ? <span className="muted small"><b className="pop-cost">{usd(allIn(r), allIn(r) < 1 ? 3 : 2)}</b> · {eta(r.eta_s)}</span>
                   : <span className="muted small reason">{r.reason}</span>)}
               </button>))}
           </div>)}
