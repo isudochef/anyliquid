@@ -698,3 +698,7 @@ body { background-image: radial-gradient(rgba(18,18,18,.05) 1px, transparent 1px
 
 /* installed app: keep the dock above the iPhone home bar */
 .dock { bottom: max(18px, env(safe-area-inset-bottom)); }
+
+/* header + market tabs stick as one block, so nothing shows between them */
+.home-sticky { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: 0 -16px; padding: 0 16px; }
+.home-sticky .home-top, .home-sticky .tabs3 { position: static; }

@@ -51,6 +51,7 @@ export function Home({ markets, equity, watch, onOpen, onDeposit, exchanges }:
 
   return (
     <div className="screen home">
+      <div className="home-sticky">
       <header className="home-top">
         <Logo />
         <Balance value={equity} />
@@ -61,6 +62,7 @@ export function Home({ markets, equity, watch, onOpen, onDeposit, exchanges }:
         <button className={tab === "crypto" ? "on" : ""} onClick={() => pick("crypto")}>Crypto</button>
         <button className={tab === "tradfi" ? "on" : ""} onClick={() => pick("tradfi")}>Stocks <span className="new">New</span></button>
       </nav>
+      </div>
 
       {banner && tab !== "watch" && (
         <div className="promo">
