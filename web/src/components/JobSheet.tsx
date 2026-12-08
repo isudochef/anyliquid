@@ -159,12 +159,32 @@ function plain(label: string, detail?: string | null): string {
   return label + wait;
 }
 
+/** An exchange's raw reply -> its message only: JSON pulled apart, wallet
+ *  addresses and ids removed, kept short. */
+function tidy(raw: string): string {
+  let m = raw.replace(/^order rejected: \w+\s*/, "");
+  const j = m.match(/\{.*\}/s);
+  if (j) {
+    try {
+      const o = JSON.parse(j[0]);
+      const msg = o.error ?? o.msg ?? o.message ?? o.reason;
+      if (typeof msg === "string") m = msg;
+    } catch { /* not JSON: keep the text */ }
+  }
+  m = m.replace(/\b0x[0-9a-fA-F]{16,}\b/g, "")                 // EVM addresses / hashes
+       .replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g, "")        // Solana addresses
+       .replace(/\s+(for|of|to|on|by)\s*(:|$)/g, "$2").replace(/\s{2,}/g, " ").trim();
+  return m.length > 140 ? m.slice(0, 137) + "…" : m;
+}
+
 function friendlyError(e: string | null): string {
   const m = e ?? "";
+  if (/too low|too small|below.*min|minimum|min(imum)? (order|notional|amount)/i.test(m))
+    return "Order too small for this exchange (it has a minimum order size). Try a bigger size. Your money stays on the exchange for your next trade.";
   if (/insufficient|not enough|margin/i.test(m)) return "Not enough money on the exchange for this order. Try a smaller size.";
   if (/region|not available/i.test(m)) return "This exchange isn't available right now. Try another exchange.";
   if (/invite code/i.test(m)) return m.replace(/^wallet: cancelled: no invite code$/, "This exchange needs an invite code to trade. No money moved.");
-  if (/rejected|denied|user rejected/i.test(m)) return m.includes("wallet") ? "You cancelled it in your wallet." : m.replace(/^order rejected: /, "The exchange rejected the order: ");
+  if (/rejected|denied|user rejected/i.test(m)) return m.includes("wallet") ? "You cancelled it in your wallet." : `The exchange rejected the order: ${tidy(m)}`;
   if (/restart|lost track/i.test(m)) return "We lost track of this one. Your money is safe; check your positions.";
-  return m || "Something went wrong. Your money is safe.";
+  return m ? tidy(m) : "Something went wrong. Your money is safe.";
 }
