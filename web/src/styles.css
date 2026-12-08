@@ -695,3 +695,6 @@ body { background-image: radial-gradient(rgba(18,18,18,.05) 1px, transparent 1px
 .eq-dot { box-shadow: 0 0 0 4px rgba(19,138,76,.2); }
 
 .app { overflow-x: clip; }
+
+/* installed app: keep the dock above the iPhone home bar */
+.dock { bottom: max(18px, env(safe-area-inset-bottom)); }

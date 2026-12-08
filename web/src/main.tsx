@@ -200,3 +200,8 @@ async function boot() {
   );
 }
 boot();
+
+// Installable app (PWA). Not on localhost, so dev never serves stale files.
+if (location.hostname !== "localhost" && "serviceWorker" in navigator) {
+  addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); });
+}
