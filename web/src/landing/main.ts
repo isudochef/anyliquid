@@ -132,27 +132,28 @@ function drawMap() {
   const small = W < 600;
   const R = small ? 12 : 16;
   const n = venues.length, rowH = small ? 36 : 48, top = 34, g = 10;
-  const sx = small ? 112 : 180, hx = Math.round(W * (small ? 0.74 : 0.64)), ex = W - 26;
+  // money flows left to right: your cash -> Anyliquid -> every exchange
+  const ox = 26, hx = Math.round(W * (small ? 0.26 : 0.36)), sx = W - (small ? 112 : 180);
   const hy = top + ((n - 1) * rowH) / 2, H = top * 2 + (n - 1) * rowH + 40;
   const lines = venues.map((v, i) => {
-    const y = top + i * rowH, hyi = hy + (i - (n - 1) / 2) * g, dx = Math.abs(y - hyi), x1 = hx - 30 - dx;
-    return { v, y, d: `M${sx} ${y} H${x1} L${x1 + dx} ${hyi} H${hx}`, hyi };
+    const y = top + i * rowH, hyi = hy + (i - (n - 1) / 2) * g, dx = Math.abs(y - hyi), x1 = hx + 30;
+    return { v, y, d: `M${hx} ${hyi} H${x1} L${x1 + dx} ${y} H${sx}`, hyi };
   });
   const span = (n - 1) * g;
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Exchanges merging into one route">
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Your money routed through Anyliquid to every exchange">
     ${lines.map(l => `<path class="ln" data-v="${l.v.id}" d="${l.d}" stroke="${color(l.v.id)}" />`).join("")}
-    <path class="trunk" d="M${hx} ${hy} H${ex}" />
+    <path class="trunk" d="M${ox} ${hy} H${hx}" />
     <defs><clipPath id="st-clip" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5" /></clipPath></defs>
     ${lines.map(l => `<circle class="st" cx="${sx}" cy="${l.y}" r="${R}" />
       <image href="${icon(l.v.id)}" x="${sx - R + 3}" y="${l.y - R + 3}" width="${2 * R - 6}" height="${2 * R - 6}" clip-path="url(#st-clip)" />
-      <text class="lbl" data-v="${l.v.id}" x="${sx - R - (small ? 8 : 12)}" y="${l.y + (small ? 5 : 7)}" text-anchor="end" style="font-size:${small ? 15 : 19}px">${esc(l.v.name)}</text>`).join("")}
+      <text class="lbl" data-v="${l.v.id}" x="${sx + R + (small ? 8 : 12)}" y="${l.y + (small ? 5 : 7)}" style="font-size:${small ? 15 : 19}px">${esc(l.v.name)}</text>`).join("")}
     <rect class="hub" x="${hx - 16}" y="${hy - span / 2 - 16}" width="32" height="${span + 32}" rx="16" />
     ${small ? "" : `<text class="tag" x="${hx}" y="${hy - span / 2 - 28}" text-anchor="middle">Anyliquid</text>`}
-    <circle class="hub" cx="${ex}" cy="${hy}" r="${small ? 12 : 15}" style="fill:var(--sign)" />
-    <text class="lbl" x="${ex}" y="${small ? hy - span / 2 - 30 : hy - 48}" text-anchor="end" style="font-size:${small ? 16 : 22}px">Your trade</text>
-    <text class="tag" id="map-now" x="${ex}" y="${H - 6}" text-anchor="end"></text>
+    <circle class="hub" cx="${ox}" cy="${hy}" r="${small ? 12 : 15}" style="fill:var(--sign)" />
+    <text class="lbl" x="${ox - (small ? 12 : 15)}" y="${small ? hy - span / 2 - 30 : hy - 48}" style="font-size:${small ? 16 : 22}px">Your money</text>
+    <text class="tag" id="map-now" x="${ox - (small ? 12 : 15)}" y="${H - 6}"></text>
     ${calm ? "" : lines.map((l, i) => `<circle class="train" r="${small ? 5 : 6.5}">
-      <animateMotion dur="${(3.6 + (i % 4) * 0.5).toFixed(1)}s" begin="-${(i * 0.9).toFixed(1)}s" repeatCount="indefinite" path="${l.d} L${hx} ${hy} H${ex}" />
+      <animateMotion dur="${(3.6 + (i % 4) * 0.5).toFixed(1)}s" begin="-${(i * 0.9).toFixed(1)}s" repeatCount="indefinite" path="M${ox} ${hy} H${hx} L${hx} ${l.hyi} ${l.d.replace(/^M[^H]+/, "")}" />
     </circle>`).join("")}
   </svg>`;
   highlightMap();
