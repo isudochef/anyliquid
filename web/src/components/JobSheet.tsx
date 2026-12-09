@@ -6,6 +6,7 @@ import { api, type Action, type Config, type Job } from "../api";
 import { px, signedUsd, usd } from "../format";
 import { AssetAvatar, Ic, VenueIcon } from "./Icons";
 import { Button, Spinner, useSheet } from "./ui";
+import { track } from "../analytics";
 
 export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDismiss: () => void }) {
   const [details, setDetails] = useState(false);
@@ -72,6 +73,15 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
     },
   });
   const inFlight = !done && !failed;
+  useEffect(() => {                        // analytics: how each job ended (no amounts)
+    if (!done && !failed) return;
+    const name = job.kind === "trade" ? (done ? "trade_opened" : "trade_failed")
+      : job.kind === "close" ? (done ? "position_closed" : "close_failed")
+      : job.kind === "tpsl" ? (done ? (p.tp || p.sl ? "tpsl_set" : "tpsl_removed") : "tpsl_failed")
+      : done ? "moved_to_cash" : "move_failed";
+    track(name, { venue: r.venue ?? p.venue, asset: p.asset, side: p.side,
+                  leverage: p.leverage, with_tpsl: job.kind === "trade" ? !!(p.tp || p.sl) : undefined });
+  }, [job.status]);
   // pulling the sheet down tucks a running job into the mini bar, or dismisses a finished one
   const sheet = useSheet(inFlight ? () => setMini(true) : onDismiss);
 

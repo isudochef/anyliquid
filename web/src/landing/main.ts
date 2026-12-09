@@ -1,5 +1,6 @@
 import "./landing.css";
 import { logoBg } from "../logoTone";
+import { initAnalytics, pageView, track } from "../analytics";
 
 type Venue = { id: string; name: string; chain: string; live: boolean; open?: boolean };
 type Route = { venue: string; name: string; price: number; fee: number; cost: number };
@@ -210,3 +211,9 @@ restart();
 loadVenues().then(loadMarkets);
 let rz: number | undefined;
 addEventListener("resize", () => { clearTimeout(rz); rz = window.setTimeout(drawMap, 150); });
+
+// ---- analytics -----------------------------------------------------------
+initAnalytics();
+pageView(location.pathname);
+document.querySelectorAll<HTMLAnchorElement>("a.sign-btn").forEach((a, i) =>
+  a.addEventListener("click", () => track("cta_click", { where: a.closest("header") ? "nav" : i <= 1 ? "hero" : "footer" })));

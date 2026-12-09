@@ -14,6 +14,7 @@ import App from "./App";
 import { LoginScreen, SettingUp } from "./components/Login";
 import { ToastProvider } from "./components/ui";
 import "./styles.css";
+import { initAnalytics, track } from "./analytics";
 
 async function serverLogin(w: Wallet, email: string | null, privyToken: string | null) {
   const { message } = await api<{ message: string }>("/auth/nonce", { address: w.address });
@@ -22,6 +23,7 @@ async function serverLogin(w: Wallet, email: string | null, privyToken: string |
     { address: w.address, signature, email, privy_token: privyToken });
   setToken(token);
   saveSession(sessionFor(token, w.address, email, user?.solana_address ?? null));
+  track("login", { method: privyToken ? "email" : "dev" });
 }
 
 /** A wallet whose address is known now (from the saved session) and whose
@@ -183,6 +185,7 @@ async function boot() {
     root.render(<SettingUp error="Can't reach the server. Check your connection and reload." onRetry={() => location.reload()} />);
     return;
   }
+  initAnalytics({ paper: cfg.mode === "paper" });
   root.render(
     <StrictMode><ToastProvider>
       {cfg.privy_app_id ? (

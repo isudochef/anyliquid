@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { pageView, track } from "./analytics";
 import { api, type AssetRow, type Config, type Job, type Me, type Portfolio } from "./api";
 import { b64, type Wallet } from "./wallet";
 import { Home, Search, type Tradable } from "./components/Home";
@@ -104,6 +105,7 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
       .catch(() => {});
   }, []);
   const { route, go } = useRoute();
+  useEffect(() => { pageView("/" + (route.filter(Boolean).join("/") || "home")); }, [route.join("/")]);
   const { watch, toggle } = useWatchlist();
 
   const loadPf = useCallback(() => api<Portfolio>("/portfolio").then(setPf).catch(() => {}), []);
@@ -141,6 +143,7 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
   const closePos = async (p: { venue: string; asset: string }) => start(await api<Job>("/close", { venue: p.venue, asset: p.asset }));
   const faucet = async () => { await api("/paper/faucet", {}); loadPf(); setHoodTick(t => t + 1); };
   const [deposit, setDeposit] = useState(false);
+  useEffect(() => { if (deposit) track("deposit_opened"); }, [deposit]);
   const [posSheet, setPosSheet] = useState<SheetTarget | null>(null);
   useEffect(() => { setPosSheet(null); }, [location.hash]);
 
