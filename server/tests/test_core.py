@@ -940,7 +940,7 @@ def test_veranta_tpsl_checks_intent_before_signing(monkeypatch):
     p = {"index": 0}
     asyncio.run(t._update_tpsl(p, {"index": 3}, 110000.0, 90000.0))
     url, body = puts[0]
-    assert url.endswith(f"/price-triggers/global-tp-{owner}-0-3")
+    assert url.endswith(f"/core/price-triggers/global-tp-{owner}-0-3")
     assert body == {"userIntent": "0xabc", "signedMessage": "0xsig"}
     assert built["takeProfit"] == "110000" and built["stopLoss"] == "90000"
     # Veranta answering with a different SL (or trader, or slot) is refused unsigned

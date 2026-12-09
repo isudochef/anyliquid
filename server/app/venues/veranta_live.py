@@ -204,12 +204,14 @@ class VerantaTrader:
                 or (tp and not same(m["_newTp"], tp))):      # tp 0 -> Veranta fills in its cap
             raise V.VerantaError("Veranta built a different TP/SL than asked; not signing")
         kind = "tp" if tp else "sl"
+        # Veranta's "core API" lives under /core on the same host as /batched-market
+        # (verified 2026-12-09: a dummy PUT there is parsed; without /core it's a 404)
         r = await self.http.put(
-            f"{settings.veranta_api}/price-triggers/global-{kind}-{self.owner}-{p['index']}-{t['index']}",
+            f"{settings.veranta_api}/core/price-triggers/global-{kind}-{self.owner}-{p['index']}-{t['index']}",
             json={"userIntent": intent["encodedIntent"], "signedMessage": self.key.sign(intent)},
             headers=V.UA)
         if r.status_code >= 400:
-            raise V.VerantaError(f"Veranta refused the TP/SL: {r.text[:200]}")
+            raise V.VerantaError(f"Veranta refused the TP/SL (HTTP {r.status_code}): {r.text[:200] or 'no reason given'}")
 
 
 class VerantaDriver(VenueDriver):
