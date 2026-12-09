@@ -4,6 +4,7 @@ import { compact, eta, px, usd } from "../format";
 import { AssetAvatar, Ic, VenueIcon } from "./Icons";
 import type { Tradable } from "./Home";
 import { useSheet } from "./ui";
+import { checkLevels, levelsText, TpslSheet, type Levels } from "./Tpsl";
 
 const allIn = (r: Route) => r.total_cost + r.price_diff;
 const LEVS = [1, 2, 3, 5, 10, 20, 25, 40, 50];
@@ -54,6 +55,9 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
   const [quote, setQuote] = useState<Quote | null>(null);
   const [qErr, setQErr] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [lv, setLv] = useState<Levels>({ tp: null, sl: null });     // take profit / stop loss
+  const [tpslOpen, setTpslOpen] = useState(false);
+  const wantTpsl = lv.tp != null || lv.sl != null;
   const n = parseFloat(size) || 0;
   const margin = n / lev;
   const cap = cfg.mode === "live" && cfg.max_trade_usd ? cfg.max_trade_usd : Infinity;
@@ -64,11 +68,11 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
   useEffect(() => {
     if (n <= 0) { setQuote(null); setQErr(null); return; }
     let on = true;
-    const get = () => api<Quote>("/quote", { asset: m.asset, side, margin, leverage: lev })
+    const get = () => api<Quote>("/quote", { asset: m.asset, side, margin, leverage: lev, tpsl: wantTpsl })
       .then(q => { if (on) { setQuote(q); setQErr(null); } }).catch(e => on && setQErr(e.message));
     const t = setTimeout(get, 200), r = setInterval(get, 10000);
     return () => { on = false; clearTimeout(t); clearInterval(r); };
-  }, [m.asset, side, n, lev]);
+  }, [m.asset, side, n, lev, wantTpsl]);
 
   const chosen = quote?.routes.find(r => r.venue === (venue ?? quote.best)) ?? null;
   const entry = chosen?.price ?? live;
@@ -93,12 +97,14 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
     else if (qErr) label = "Can't get a price";
     else if (!quote) label = "Finding best price…";
     else if (!chosen?.feasible) label = chosen?.reason ? "No exchange can take this" : "Not available";
+    else if (wantTpsl && checkLevels(side === "buy" ? "long" : "short", live, lv, liq)) label = "Check TP / SL";
     else if (sending) label = "Sending…";
     else { label = `Slide to ${verb} ${usd(n, n < 100 ? 2 : 0)}`; ready = true; }
   }
   const submit = async () => {
     setSending(true);
-    try { onJob(await api<Job>("/trade", { asset: m.asset, side, margin, leverage: lev, venue: chosen?.venue })); onClose(); }
+    try { onJob(await api<Job>("/trade", { asset: m.asset, side, margin, leverage: lev, venue: chosen?.venue,
+      tp: lv.tp, sl: lv.sl })); onClose(); }
     catch (e: any) { setQErr(e.message); }
     finally { setSending(false); }
   };
@@ -174,9 +180,17 @@ export function TradeSheet({ m, side, cfg, available, oi, live, onJob, onClose, 
         </div>
 
         <div className="ts-type"><span className="link-btn">Market</span>
+          <button className={`tpsl-btn ${wantTpsl ? "on" : ""}`} onClick={() => setTpslOpen(true)}>
+            {levelsText(lv) ?? "+ TP / SL"}</button>
           {cfg.mode === "live" && cfg.max_trade_usd ? <span className="muted small">Max {usd(cfg.max_trade_usd, 0)} per order</span> : null}</div>
         <SlideToConfirm label={label} ready={ready} side={side} onConfirm={submit} />
       </div>
+      {tpslOpen && <div onClick={e => e.stopPropagation()}>{/* taps here must not close the trade screen */}
+        <TpslSheet side={side === "buy" ? "long" : "short"} entry={entry} mark={live} lev={lev}
+          qty={n > 0 && entry ? n / entry : 0} liq={liq}
+          venueName={shownVenue ? cfg.venues.find(v => v.id === shownVenue)?.name : undefined}
+          initial={lv} onClose={() => setTpslOpen(false)}
+          onSave={l => { setLv(l); setTpslOpen(false); }} /></div>}
     </div>
   );
 }

@@ -46,7 +46,7 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
 }
 
 export type VenueInfo = { id: string; name: string; chain: string; settle: string;
-  taker_bps: number; live: boolean; notes: string[];
+  taker_bps: number; live: boolean; notes: string[]; tpsl?: boolean;
   rails: Record<"first" | "repeat", { id: string; label: string; eta_s: number; min_usd: number }> };
 export type Config = { mode: "paper" | "live"; privy_app_id: string | null; gasless?: boolean; hip3_live?: boolean;
   venues: VenueInfo[]; paper_time_scale: number; max_trade_usd: number | null };
@@ -57,7 +57,8 @@ export type AssetRow = { asset: string; category: string; price: number;
 export type Position = { venue: string; asset: string; symbol: string; size: number; entry: number;
   mark: number | null; leverage: number | null; liq_price: number | null; side: "long" | "short";
   notional: number; upnl: number; margin: number | null; roe: number | null;
-  margin_mode: "cross" | "isolated" | null; funding: number | null };
+  margin_mode: "cross" | "isolated" | null; funding: number | null;
+  tpsl?: { tp: number | null; sl: number | null } | null };
 export type VenueState = { venue: string; name: string; exists: boolean; equity: number; free: number;
   status: string; error: string | null; positions: Position[] };
 export type Transfer = { id: number; src: string; dst: string; amount: number; fee: number; rail: string;

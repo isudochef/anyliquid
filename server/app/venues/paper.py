@@ -10,6 +10,8 @@ ledgers through rails (see rails.py), which charge the real-world fee and
 take the real-world time.
 """
 
+import time
+
 from ..config import settings
 from ..db import db
 from .base import AccountState, Fill, Position
@@ -63,7 +65,33 @@ class PaperBroker:
                                 margin_mode="cross", funding=0.0))
         return out
 
+    async def _fire_tpsl(self, user_id: int, venue: str) -> None:
+        """Paper stand-in for the exchange's trigger orders: close at market once
+        the mark crosses a level, record the fill, drop the levels."""
+        from .. import tpsl                      # app.tpsl imports db only
+        for p in self._positions(user_id, venue):
+            row = tpsl.get(user_id, venue, p.asset)
+            if not row or not p.mark:
+                continue
+            long = p.size > 0
+            hit = "tp" if row["tp"] and (p.mark >= row["tp"] if long else p.mark <= row["tp"]) else \
+                  "sl" if row["sl"] and (p.mark <= row["sl"] if long else p.mark >= row["sl"]) else None
+            if not hit:
+                continue
+            side = "sell" if long else "buy"
+            fill = await self.place(user_id, venue, p.asset, side, qty=abs(p.size),
+                                    leverage=p.leverage or 1, reduce_only=True)
+            if fill.ok:
+                db.x("INSERT INTO orders(user_id, job_id, venue, asset, side, size, notional, avg_px, fee, "
+                     "builder_fee, reduce_only, status, venue_ref, error, created_at, leverage) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (user_id, f"tpsl:{hit}", venue, p.asset, side, fill.size, fill.size * fill.avg_px,
+                      fill.avg_px, fill.fee, fill.builder_fee, 1, "filled", hit, None, time.time(),
+                      p.leverage))
+                tpsl.drop(user_id, venue, p.asset)
+
     async def account(self, user_id: int, venue: str) -> AccountState:
+        await self._fire_tpsl(user_id, venue)
         exists = bool(db.one("SELECT 1 FROM paper_balances WHERE user_id=? AND venue=?",
                              (user_id, venue)))
         collateral = self.balance(user_id, venue)

@@ -223,6 +223,41 @@ class AsterTrader:
         except ccxt.BaseError as e:
             return Fill(False, error=f"{type(e).__name__}: {e}")
 
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """TAKE_PROFIT_MARKET / STOP_MARKET with closePosition=true on the mark
+        price: each closes whatever position is open, so `qty` is not needed."""
+        vm = self.hub.market(asset, "aster")
+        sid = self.ex.market(vm.symbol)["id"]
+        ids: list[str] = []
+        try:
+            for kind, px in (("TAKE_PROFIT_MARKET", tp), ("STOP_MARKET", sl)):
+                if not px:
+                    continue
+                o = await self.v3("v3/order", "POST", {
+                    "symbol": sid, "side": "SELL" if long else "BUY", "type": kind,
+                    "stopPrice": self.ex.price_to_precision(vm.symbol, px),
+                    "closePosition": "true", "workingType": "MARK_PRICE"})
+                if not o.get("orderId"):
+                    raise RuntimeError(f"{kind}: {o}")
+                ids.append(str(o["orderId"]))
+        except Exception:
+            if ids:
+                await self.clear_tpsl(asset, {"ids": ids})
+            raise
+        return {"ids": ids}
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """Cancel every TP/SL order on this market, ours by id or leftovers."""
+        vm = self.hub.market(asset, "aster")
+        sid = self.ex.market(vm.symbol)["id"]
+        ours = {str(x) for x in (refs or {}).get("ids", [])}
+        for o in await self.v3("v3/openOrders", params={"symbol": sid}):
+            if str(o["orderId"]) in ours or o.get("closePosition") or o.get("reduceOnly") \
+                    or o.get("type") in ("STOP_MARKET", "TAKE_PROFIT_MARKET", "STOP", "TAKE_PROFIT"):
+                await self.v3("v3/order", "DELETE", {"symbol": sid, "orderId": str(o["orderId"])})
+
 
 class AsterDriver(VenueDriver):
     id = "aster"

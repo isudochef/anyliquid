@@ -749,3 +749,129 @@ def test_pause_refuses_new_jobs():
     finally:
         maintenance.resume()
     assert not maintenance.paused()
+
+
+def test_tpsl_validate():
+    from app import tpsl
+    assert tpsl.validate("long", 100, 110, 90) is None
+    assert tpsl.validate("short", 100, 90, 110) is None
+    assert "above" in tpsl.validate("long", 100, 95, None)
+    assert "below" in tpsl.validate("long", 100, None, 105)
+    assert "below" in tpsl.validate("short", 100, 105, None)
+    assert "liquidation" in tpsl.validate("long", 100, None, 80, liq=85)
+    assert "liquidation" in tpsl.validate("short", 100, None, 120, liq=115)
+    assert tpsl.validate("long", 100, None, 90, liq=85) is None
+
+
+class _VM:
+    def __init__(self, symbol, mark=100.0, hip3=False):
+        self.symbol, self.mark, self.hip3, self.native = symbol, mark, hip3, symbol
+
+
+class _Hub:
+    def __init__(self, vm):
+        self.vm = vm
+
+    def market(self, asset, venue):
+        return self.vm
+
+
+def test_hyperliquid_tpsl_is_position_level_and_cancels_triggers():
+    from app.venues.hyperliquid_live import HyperliquidTrader
+    sent = {}
+
+    class Ex:
+        async def create_orders(self, orders):
+            sent["orders"] = orders
+            return [{"id": "11", "info": {"resting": {"oid": 11}}}, {"id": "12", "info": {"resting": {"oid": 12}}}]
+
+        async def fetch_open_orders(self, symbol):
+            return [{"id": "12", "reduceOnly": True, "triggerPrice": 90},
+                    {"id": "99", "reduceOnly": True, "triggerPrice": 80},   # a leftover
+                    {"id": "50", "reduceOnly": False, "triggerPrice": None}]
+
+        async def cancel_orders(self, ids, symbol):
+            sent["cancel"] = (ids, symbol)
+
+    t = HyperliquidTrader.__new__(HyperliquidTrader)
+    t.ex, t.hub = Ex(), _Hub(_VM("BTC/USDC:USDC"))
+    refs = asyncio.run(t.set_tpsl("BTC", True, 0.5, 110.0, 90.0))
+    o = sent["orders"][0]
+    assert refs == {"oids": ["11", "12"]}
+    assert o["side"] == "buy" and o["amount"] == 0 and o["params"]["grouping"] == "positionTpsl"
+    assert o["params"]["takeProfit"]["triggerPrice"] == 110.0 and o["params"]["stopLoss"]["triggerPrice"] == 90.0
+    asyncio.run(t.clear_tpsl("BTC", refs))
+    assert sent["cancel"] == (["11", "12", "99"], "BTC/USDC:USDC")       # ours + leftover, never #50
+
+
+def test_aster_tpsl_close_position_orders():
+    from app.venues.aster_live import AsterTrader
+    calls = []
+
+    class Ex:
+        def market(self, symbol):
+            return {"id": "BTCUSDT"}
+
+        def price_to_precision(self, symbol, px):
+            return f"{px:.1f}"
+
+    async def v3(path, method="GET", params=None):
+        calls.append((path, method, params))
+        if path == "v3/order" and method == "POST":
+            return {"orderId": 100 + len(calls)}
+        if path == "v3/openOrders":
+            return [{"orderId": 102, "type": "STOP_MARKET", "closePosition": True},
+                    {"orderId": 7, "type": "LIMIT", "closePosition": False, "reduceOnly": False}]
+        return {}
+
+    t = AsterTrader.__new__(AsterTrader)
+    t.ex, t.hub, t.v3 = Ex(), _Hub(_VM("BTC/USDT:USDT")), v3
+    refs = asyncio.run(t.set_tpsl("BTC", False, 1, 90.0, 110.0))        # a SHORT
+    tp, sl = calls[0][2], calls[1][2]
+    assert tp["type"] == "TAKE_PROFIT_MARKET" and tp["side"] == "BUY" and tp["stopPrice"] == "90.0"
+    assert sl["type"] == "STOP_MARKET" and sl["side"] == "BUY" and sl["stopPrice"] == "110.0"
+    assert all(x["closePosition"] == "true" and x["workingType"] == "MARK_PRICE" and "quantity" not in x
+               for x in (tp, sl))
+    assert len(refs["ids"]) == 2
+    calls.clear()
+    asyncio.run(t.clear_tpsl("BTC", refs))
+    assert [c[2]["orderId"] for c in calls if c[1] == "DELETE"] == ["102"]  # the LIMIT order stays
+
+
+def test_lighter_tpsl_reduce_only_triggers():
+    from types import SimpleNamespace
+    from app.venues import lighter_live
+    made, cancelled = [], []
+
+    class Signer:
+        async def create_tp_order(self, *a, **k):
+            made.append(("tp", a, k)); return None, None, None
+
+        async def create_sl_order(self, *a, **k):
+            made.append(("sl", a, k)); return None, None, None
+
+        def create_auth_token_with_expiry(self, api_key_index=0):
+            return "tok", None
+
+        async def cancel_order(self, market, order_index, api_key_index=0):
+            cancelled.append(order_index); return None, None, None
+
+        class order_api:
+            @staticmethod
+            async def account_active_orders(authorization, account_index, market_id):
+                return SimpleNamespace(orders=[
+                    SimpleNamespace(order_index=5, reduce_only=True, trigger_price="90.0"),
+                    SimpleNamespace(order_index=6, reduce_only=False, trigger_price="0")])
+
+    t = lighter_live.LighterTrader.__new__(lighter_live.LighterTrader)
+    t.signer, t.idx, t.account_index, t._coi = Signer(), 3, 42, 10
+    t._market = lambda asset: {"id": 1, "size_dec": 4, "price_dec": 2, "min_base": 0, "symbol": "BTC"}
+    refs = asyncio.run(t.set_tpsl("BTC", True, 0.25, 110.0, 90.0))       # a LONG
+    (k1, a1, kw1), (k2, a2, kw2) = made
+    assert (k1, k2) == ("tp", "sl")
+    # market, coi, base, trigger, worst price, is_ask (closing a long sells), reduce_only
+    assert a1 == (1, 11, 2500, 11000, 9900, True, True)
+    assert a2 == (1, 12, 2500, 9000, 8100, True, True)
+    assert refs["coi"] == [11, 12] and kw1["api_key_index"] == 3
+    asyncio.run(t.clear_tpsl("BTC", refs))
+    assert cancelled == [5]                                               # only the reduce-only trigger

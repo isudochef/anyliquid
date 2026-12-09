@@ -16,7 +16,7 @@ import math
 from dataclasses import asdict, dataclass, field
 
 from . import cash as cash_mod
-from . import minimums
+from . import minimums, tpsl
 from . import rails
 from .accounts import Accounts
 from .config import settings
@@ -65,7 +65,8 @@ class Route:
 
 async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
                  margin: float, leverage: float, state, cash: float,
-                 pullable: dict[str, float] | None = None, fresh: bool = True) -> Route:
+                 pullable: dict[str, float] | None = None, fresh: bool = True,
+                 need_tpsl: bool = False) -> Route:
     v = VENUES[venue]
     vm = acc.hub.market(asset, venue)
     r = Route(venue, v.name, vm.symbol if vm else None, False)
@@ -77,6 +78,9 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
         return r
     if settings.live and not open_to(venue, user):
         r.reason = f"{v.name} is being tested with a few accounts first"
+        return r
+    if need_tpsl and not tpsl.supported(venue, settings.live):
+        r.reason = f"take profit / stop loss isn't available on {v.name} yet"
         return r
     if venue in PRICE_CHECKED and _off_price(acc, asset, venue, vm.mark):
         r.reason = "price doesn't match other exchanges (different instrument?)"
@@ -260,7 +264,7 @@ async def plan_pulls(extra: float, pullable: dict[str, float]) -> tuple[list[dic
 
 
 async def quote(acc: Accounts, user: dict, asset: str, side: str, margin: float,
-                leverage: float, fresh: bool = True) -> dict:
+                leverage: float, fresh: bool = True, need_tpsl: bool = False) -> dict:
     """fresh=False (the trade screen's live preview) reuses balances read in the
     last few seconds and slightly older order books; trades always pass fresh."""
     a = acc.hub.asset(asset)
@@ -272,7 +276,7 @@ async def quote(acc: Accounts, user: dict, asset: str, side: str, margin: float,
     pullable = {v: max(0.0, round(st.free - PULL_MARGIN - cash_mod.venue_held(user["id"], v), 2))
                 for v, st in states.items() if VENUES[v].pullable and st.exists and acc.tradable(v)}
     routes = await asyncio.gather(*[
-        _route(acc, user, asset, v, side, margin, leverage, states[v], cash, pullable, fresh)
+        _route(acc, user, asset, v, side, margin, leverage, states[v], cash, pullable, fresh, need_tpsl)
         for v in a.markets if v in states])
     ok = [r for r in routes if r.feasible and r.price]
     if ok:

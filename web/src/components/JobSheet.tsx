@@ -25,8 +25,16 @@ export function JobSheet({ job, cfg, onDismiss }: { job: Job; cfg: Config; onDis
     const lev = p.leverage ? `${Math.round(p.leverage)}x ` : "";
     title = done ? `${sideWord} ${asset} opened` : failed ? "Order didn't go through"
       : `Opening ${lev}${sideWord.toLowerCase()} ${asset}`;
-    if (done) sub = <>{usd(r.notional)} at {px(r.avg_px)} · {Math.round(p.leverage)}x {onVenue(r.venue ?? p.venue)}</>;
+    if (done) sub = <>{usd(r.notional)} at {px(r.avg_px)} · {Math.round(p.leverage)}x {onVenue(r.venue ?? p.venue)}
+      {(p.tp || p.sl) && !r.tpsl_error && <span className="job-tpsl">{[p.tp && `TP ${px(p.tp)}`, p.sl && `SL ${px(p.sl)}`].filter(Boolean).join(" · ")}</span>}
+      {r.tpsl_error && <span className="job-tpsl warn">Position is open, but TP / SL wasn't set: {r.tpsl_error}. Add it from the position.</span>}</>;
     else sub = onVenue(p.venue);
+  } else if (job.kind === "tpsl") {
+    const removing = !p.tp && !p.sl;
+    title = done ? (removing ? "TP / SL removed" : "TP / SL set") : failed ? "TP / SL not saved"
+      : removing ? "Removing TP / SL" : "Setting TP / SL";
+    sub = done && !removing ? <>{asset} · {[p.tp && `TP ${px(p.tp)}`, p.sl && `SL ${px(p.sl)}`].filter(Boolean).join(" · ")} {onVenue(p.venue)}</>
+      : onVenue(p.venue);
   } else if (job.kind === "close") {
     title = done ? `${asset} closed` : failed ? "Couldn't close" : `Closing ${asset}`;
     sub = done ? <>{r.size ? `${usd(r.notional ?? r.size * r.avg_px)} at ${px(r.avg_px)} ` : ""}{onVenue(r.venue ?? p.venue)}</>
@@ -156,6 +164,7 @@ function plain(label: string, detail?: string | null): string {
   if (/^Enabling trading|^Allow/.test(label)) return `Setting up ${ex ?? "the exchange"} (one time)`;
   if (/^(Long|Short) /.test(label)) return `Placing your order on ${ex}`;
   if (/^Close /.test(label)) return `Closing on ${ex}`;
+  if (/take profit \/ stop loss/.test(label)) return label.replace("take profit / stop loss", "TP / SL");
   return label + wait;
 }
 

@@ -1,13 +1,14 @@
 // Fomo-style position rows and the sheet a row opens: chart with entry /
 // liquidation lines and B/S markers, one card with the numbers, transactions.
 import { useEffect, useState } from "react";
-import { api, type ClosedPosition, type Config, type History, type Order, type Position } from "../api";
+import { api, type ClosedPosition, type Config, type History, type Job, type Order, type Position } from "../api";
 import { px, signedUsd, usd } from "../format";
 import { useLive } from "./AssetScreen";
 import { Change, type Tradable } from "./Home";
 import { AssetAvatar, Ic } from "./Icons";
 import { PriceChart, rangeFor, type ChartMark } from "./PriceChart";
 import { Spinner, useSheet, useToast } from "./ui";
+import { levelsText, TpslSheet, type Levels } from "./Tpsl";
 
 const Pct = ({ v }: { v: number | null | undefined }) => v == null ? null
   : <span className={`chg ${v >= 0 ? "up" : "down"}`}><i>{v >= 0 ? "▲" : "▼"}</i>{Math.abs(v).toFixed(2)}%</span>;
@@ -44,10 +45,10 @@ export function ClosedRow({ c, onOpen }: { c: ClosedPosition; onOpen: () => void
 
 export type SheetTarget = { kind: "open"; venue: string; asset: string } | { kind: "closed"; c: ClosedPosition };
 
-export function PositionSheet({ target, positions, market, cfg, busy, onDismiss, onClosePos, onTrade, onAsset }:
+export function PositionSheet({ target, positions, market, cfg, busy, onDismiss, onClosePos, onTrade, onAsset, onJob }:
   { target: SheetTarget; positions: Position[]; market: Tradable | undefined; cfg: Config; busy: boolean;
     onDismiss: () => void; onClosePos: (p: Position) => void; onTrade: (asset: string, side: "long" | "short") => void;
-    onAsset: (asset: string) => void }) {
+    onAsset: (asset: string) => void; onJob: (j: Job) => void }) {
   const asset = target.kind === "open" ? target.asset : target.c.asset;
   const venue = target.kind === "open" ? target.venue : target.c.venue;
   const p = target.kind === "open" ? positions.find(x => x.asset === asset && x.venue === venue) : undefined;
@@ -56,6 +57,7 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
   const c = target.kind === "closed" ? target.c
     : !p ? hist?.closed.find(x => x.venue === venue && x.asset === asset) : undefined;
   const [txOpen, setTxOpen] = useState(false);
+  const [tpslOpen, setTpslOpen] = useState(false);
   const snap = useLive(asset);
   const toast = useToast();
   const sheet = useSheet(onDismiss);
@@ -80,7 +82,15 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
     ...(entry ? [{ price: entry, title: "Avg. entry", color: "#3b3934" }] : []),
     ...(p?.liq_price ? [{ price: p.liq_price, title: "Liquidation", color: "#b7791f" }] : []),
     ...(c ? [{ price: c.exit, title: "Exit", color: "#6f6a5f" }] : []),
+    ...(p?.tpsl?.tp ? [{ price: p.tpsl.tp, title: "Take profit", color: "#138a4c" }] : []),
+    ...(p?.tpsl?.sl ? [{ price: p.tpsl.sl, title: "Stop loss", color: "#d4472f" }] : []),
   ];
+  const tpslOk = !!cfg.venues.find(v => v.id === venue)?.tpsl;
+  const saveTpsl = async (l: Levels) => {
+    setTpslOpen(false);
+    try { onJob(await api<Job>("/tpsl", { venue, asset, tp: l.tp, sl: l.sl })); }
+    catch (e: any) { toast(e.message, "error"); }
+  };
   const side = p?.side ?? c?.side ?? "long";
 
   const share = async () => {
@@ -126,6 +136,12 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
                 {p ? <span><em>Liq. price</em> {p.liq_price ? px(p.liq_price) : "None"}</span>
                   : <span><em>Exit</em> {px(c!.exit)}</span>}
               </div>
+              {p && <div className="ps-row small tpsl-line">
+                <span><em>TP / SL</em> {levelsText(p.tpsl) ?? "None"}</span>
+                {tpslOk ? <button className="link-btn" disabled={busy} onClick={() => setTpslOpen(true)}>
+                  {p.tpsl ? "Edit" : "Add"}</button>
+                  : <span className="muted">Not on {vname} yet</span>}
+              </div>}
               <div className="ps-row small">
                 <span><em>Size</em> {Math.abs(p ? p.size : c!.size).toLocaleString("en-US", { maximumFractionDigits: 6 })} {asset}</span>
                 <span><em>on</em> {vname}</span>
@@ -158,6 +174,12 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
           <button className="cta-long" disabled={busy} onClick={() => onTrade(asset, "long")}>Long</button>
         </div>
       </div>
+      {tpslOpen && p && <div onClick={e => e.stopPropagation()}>{/* taps here must not close the position */}
+        <TpslSheet side={p.side} entry={p.entry} mark={live ?? p.mark ?? p.entry} lev={p.leverage || 1}
+          qty={Math.abs(p.size)} liq={p.liq_price} venueName={vname}
+          initial={{ tp: p.tpsl?.tp ?? null, sl: p.tpsl?.sl ?? null }}
+          onClose={() => setTpslOpen(false)} onSave={saveTpsl}
+          onRemove={() => saveTpsl({ tp: null, sl: null })} /></div>}
     </div>
   );
 }

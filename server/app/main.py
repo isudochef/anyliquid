@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, candles, cash, gasless, history, logos, maintenance, rails, refill, router
+from . import auth, candles, cash, gasless, history, logos, maintenance, rails, refill, router, tpsl
 from .accounts import Accounts
 from .config import settings
 from .db import db
@@ -43,13 +43,27 @@ async def lifespan(_app):
     reconciler.start(runner.active_ids)
     gas_oracle = asyncio.create_task(gasless.run_gas_oracle()) if gasless.enabled() else None
     refiller = asyncio.create_task(refill.run()) if refill.enabled() else None
+    tpsl_refresh = asyncio.create_task(_refresh_tpsl()) if settings.live else None
     yield
+    if tpsl_refresh:
+        tpsl_refresh.cancel()
     if gas_oracle:
         gas_oracle.cancel()
     if refiller:
         refiller.cancel()
     await feed.close()
     await hub.close()
+
+
+async def _refresh_tpsl():
+    """Every 6 h: re-place Lighter TP/SL before its 28-day expiry (tpsl.py)."""
+    while True:
+        await asyncio.sleep(6 * 3600)
+        if not maintenance.paused():
+            try:
+                await runner.refresh_tpsl()
+            except Exception as e:
+                logging.getLogger("tpsl").warning("refresh failed: %s", e)
 
 
 app = FastAPI(title="Perps Aggregator", lifespan=lifespan)
@@ -88,10 +102,20 @@ class QuoteReq(BaseModel):
     side: str = Field(pattern="^(buy|sell)$")
     margin: float = Field(gt=0)
     leverage: float = Field(ge=1, le=100)
+    tpsl: bool = False          # only exchanges with native TP/SL
 
 
 class TradeReq(QuoteReq):
     venue: str | None = None
+    tp: float | None = Field(default=None, gt=0)    # take-profit trigger price
+    sl: float | None = Field(default=None, gt=0)    # stop-loss trigger price
+
+
+class TpslReq(BaseModel):
+    venue: str
+    asset: str
+    tp: float | None = Field(default=None, gt=0)    # both None: remove TP/SL
+    sl: float | None = Field(default=None, gt=0)
 
 
 class CloseReq(BaseModel):
@@ -120,6 +144,7 @@ def config():
             "venues": [{"id": v.id, "name": v.name, "chain": v.chain, "settle": v.settle,
                         "taker_bps": v.taker_bps, "live": v.live, "notes": list(v.notes),
                         "open": v.live and open_to(v.id, {"id": 0}),     # tradable by any new account
+                        "tpsl": tpsl.supported(v.id, settings.live),     # native take profit / stop loss
                         "rails": {k: r.__dict__ for k, r in v.rails.items()}}
                        for v in VENUES.values()],
             "paper_time_scale": settings.paper_time_scale,
@@ -344,7 +369,9 @@ async def portfolio(user=Depends(auth.current_user)):
     cash_bal = await acc.cash(user)
     transit = cash.in_transit(user["id"])
     venue_equity = sum(s.equity for s in states.values())
-    positions = [p.to_dict() for s in states.values() for p in s.positions]
+    levels = tpsl.for_user(user["id"])
+    positions = [{**p.to_dict(), "tpsl": tpsl.as_view(levels.get((p.venue, p.asset)))}
+                 for s in states.values() for p in s.positions]
     # money one hop from a venue (e.g. USDC in the Solana wallet after a Pacifica
     # deposit stopped halfway): the user's, so it counts, and Move to cash recovers it
     parked = {}
@@ -413,7 +440,7 @@ def equity_history(range: str = "24h", user=Depends(auth.current_user)):
 async def quote(req: QuoteReq, user=Depends(auth.current_user)):
     try:
         return await router.quote(acc, user, req.asset, req.side, req.margin, req.leverage,
-                                  fresh=False)
+                                  fresh=False, need_tpsl=req.tpsl)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -461,6 +488,13 @@ async def trade(req: TradeReq, user=Depends(auth.current_user)):
 @app.post("/api/close")
 async def close(req: CloseReq, user=Depends(auth.current_user)):
     return runner.submit(user, "close", req.model_dump()).to_dict()
+
+
+@app.post("/api/tpsl")
+async def set_tpsl(req: TpslReq, user=Depends(auth.current_user)):
+    if req.venue not in VENUES:
+        raise HTTPException(400, "unknown venue")
+    return runner.submit(user, "tpsl", req.model_dump()).to_dict()
 
 
 @app.post("/api/withdraw")

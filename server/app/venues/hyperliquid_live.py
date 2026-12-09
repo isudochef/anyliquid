@@ -11,6 +11,7 @@ Split of responsibilities (brief section 3.1):
 """
 
 import asyncio
+import logging
 import time
 
 import ccxt.async_support as ccxt
@@ -20,6 +21,8 @@ from eth_account.messages import encode_typed_data
 
 from ..config import settings
 from .base import AccountState, Fill, Position
+
+log = logging.getLogger(__name__)
 
 UNIFIED = ("unifiedAccount", "portfolioMargin")   # one USDC balance backs every USDC dex
 SIG_CHAIN_ID = "0xa4b1"          # Arbitrum: the chain the embedded wallet lives on
@@ -268,6 +271,48 @@ class HyperliquidTrader:
                         error=None if size > 0 else "order did not fill (IOC)", raw=info)
         except (ccxt.BaseError, RuntimeError, httpx.HTTPError) as e:
             return Fill(False, error=f"{type(e).__name__}: {e}")
+
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """Position TP/SL (grouping positionTpsl, size 0): market triggers on the
+        mark price that follow the position's size, so `qty` is not needed."""
+        vm = self.hub.market(asset, "hyperliquid")
+        if vm.hip3:
+            await self.ensure_unified()
+        params: dict = {"grouping": "positionTpsl"}
+        if tp:
+            params["takeProfit"] = {"triggerPrice": tp, "type": "market"}
+        if sl:
+            params["stopLoss"] = {"triggerPrice": sl, "type": "market"}
+        # side = the POSITION's side: ccxt makes the trigger orders the opposite side
+        orders = await self.ex.create_orders([{"symbol": vm.symbol, "type": "market",
+                                               "side": "buy" if long else "sell", "amount": 0,
+                                               "price": vm.mark, "params": params}])
+        ids, errors = [], []
+        for o in orders:
+            info = o.get("info")
+            err = info.get("error") if isinstance(info, dict) else None
+            (errors.append(str(err)) if err or not o.get("id") else ids.append(str(o["id"])))
+        if errors:
+            if ids:
+                await self.clear_tpsl(asset, {"oids": ids})
+            raise RuntimeError("; ".join(errors) or "TP/SL not accepted")
+        return {"oids": ids}
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """Cancel every reduce-only trigger order on this market, not just ours
+        by id: a leftover stop could otherwise close a future position."""
+        vm = self.hub.market(asset, "hyperliquid")
+        ids = {str(x) for x in (refs or {}).get("oids", [])}
+        try:
+            for o in await self.ex.fetch_open_orders(vm.symbol):
+                if o.get("reduceOnly") or o.get("triggerPrice") or o.get("stopPrice"):
+                    ids.add(str(o["id"]))
+        except ccxt.BaseError as e:
+            log.warning("hyperliquid open orders for %s: %s", asset, e)
+        if ids:
+            await self.ex.cancel_orders(sorted(ids), vm.symbol)
 
 
 # ---- driver ------------------------------------------------------------------

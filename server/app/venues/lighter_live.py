@@ -32,6 +32,7 @@ from ..config import settings
 from .base import AccountState, Fill, Position
 
 AGGRESSIVE = 0.01      # market order price bound vs mid (scanner value)
+TPSL_SLIPPAGE = 0.10   # TP/SL market trigger: worst fill vs trigger price
 FILL_POLLS, FILL_POLL_S = 15, 0.6
 
 
@@ -243,6 +244,54 @@ class LighterTrader:
                         raw={"tx_hash": getattr(resp, "tx_hash", None)})
         except Exception as e:
             return Fill(False, error=f"{type(e).__name__}: {e}")
+
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """Reduce-only TAKE_PROFIT / STOP_LOSS market orders on the mark price,
+        sized to the whole position (`qty`). They expire after 28 days:
+        tpsl.refresh re-places them."""
+        m = self._market(asset)
+        base = int(round(qty * 10 ** m["size_dec"]))
+        if base <= 0:
+            raise RuntimeError("no position size for TP/SL")
+        refs: dict = {"market_id": m["id"], "coi": []}
+        try:
+            for kind, px in (("tp", tp), ("sl", sl)):
+                if not px:
+                    continue
+                # worst fill once triggered: 10% past the trigger (Hyperliquid's tolerance)
+                bound = px * (1 - TPSL_SLIPPAGE) if long else px * (1 + TPSL_SLIPPAGE)
+                self._coi = (self._coi + 1) % (2 ** 31)
+                fn = self.signer.create_tp_order if kind == "tp" else self.signer.create_sl_order
+                _tx, _resp, err = await fn(m["id"], self._coi, base,
+                                           int(round(px * 10 ** m["price_dec"])),
+                                           int(round(bound * 10 ** m["price_dec"])),
+                                           long, True, api_key_index=self.idx)   # is_ask=closing a long
+                if err:
+                    raise RuntimeError(f"{'take profit' if kind == 'tp' else 'stop loss'}: {err}")
+                refs["coi"].append(self._coi)
+        except Exception:
+            if refs["coi"]:
+                await self.clear_tpsl(asset, refs)
+            raise
+        return refs
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """Cancel every reduce-only trigger order on this market (read from the
+        account's active orders, so leftovers go too)."""
+        m = self._market(asset)
+        token, err = self.signer.create_auth_token_with_expiry(api_key_index=self.idx)
+        if err:
+            raise RuntimeError(f"auth token: {err}")
+        res = await self.signer.order_api.account_active_orders(
+            authorization=token, account_index=self.account_index, market_id=m["id"])
+        for o in res.orders or []:
+            if o.reduce_only and float(o.trigger_price or 0) > 0:
+                _tx, _resp, err = await self.signer.cancel_order(m["id"], o.order_index,
+                                                                 api_key_index=self.idx)
+                if err:
+                    raise RuntimeError(f"cancel {o.order_index}: {err}")
 
 
 # ---- driver ------------------------------------------------------------------

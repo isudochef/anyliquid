@@ -30,7 +30,7 @@ import traceback
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-from . import cash, history, maintenance, minimums, rails, router
+from . import cash, history, maintenance, minimums, rails, router, tpsl
 from .accounts import Accounts
 from .auth import encrypt, new_agent_key
 from .config import settings
@@ -39,6 +39,14 @@ from .venues.driver import DepositFailed, FundCtx, new_exit_group
 from .venues.registry import VENUES
 
 log = logging.getLogger("jobs")
+
+
+def _plain(e: Exception) -> str:
+    """TP/SL failure for the progress screen: our own messages as they are,
+    an exchange's reply shortened."""
+    if isinstance(e, JobFailed):
+        return str(e)
+    return f"Couldn't set take profit / stop loss: {str(e)[:140]}"
 ACTION_TIMEOUT_S = 600
 
 
@@ -163,7 +171,8 @@ class JobRunner:
 
     async def _run(self, j: Job) -> None:
         try:
-            fn = {"trade": self._trade, "close": self._close, "withdraw": self._withdraw}[j.kind]
+            fn = {"trade": self._trade, "close": self._close, "withdraw": self._withdraw,
+                  "tpsl": self._tpsl_job}[j.kind]
             try:
                 j.result = await fn(j)
             finally:
@@ -188,6 +197,14 @@ class JobRunner:
         user picked that exchange, retry once on the next cheapest one."""
         p = j.params
         picked = p.get("venue")
+        if p.get("tp") or p.get("sl"):           # bad levels fail here, before money moves
+            a = self.acc.hub.asset(p["asset"])
+            mark = (self.acc.hub.mark(p["asset"], picked) if picked else None) or \
+                next((vm.mark for vm in (a.markets.values() if a else []) if vm.mark), None)
+            if mark:
+                bad = tpsl.validate("long" if p["side"] == "buy" else "short", mark, p.get("tp"), p.get("sl"))
+                if bad:
+                    raise JobFailed(bad)
         for attempt in (1, 2):
             out = await self._trade_once(j, picked, "" if attempt == 1 else "_2")
             if "error" not in out:
@@ -209,7 +226,8 @@ class JobRunner:
     async def _trade_once(self, j: Job, picked: str | None, tag: str) -> dict:
         p, user = j.params, j.user
         async with cash.funding_lock(user["id"]):
-            q = await router.quote(self.acc, user, p["asset"], p["side"], p["margin"], p["leverage"])
+            q = await router.quote(self.acc, user, p["asset"], p["side"], p["margin"], p["leverage"],
+                                   need_tpsl=bool(p.get("tp") or p.get("sl")))
             venue = picked or q["best"]
             if not venue:
                 raise JobFailed(next((f"{x['venue_name']}: {x['reason']}" for x in q["routes"] if x.get("reason")),
@@ -244,14 +262,93 @@ class JobRunner:
                 await self._fund(j, s_fund, venue, r["rail"])
         if s_onb:
             await self._onboard(j, s_onb, venue)
+        before = await self.acc.venue_state(user, venue)
+        had_position = any(x.asset == p["asset"] for x in before.positions)
+        if not had_position:
+            # a TP/SL left from an earlier position on this market could close this one
+            try:
+                await self._tpsl_clear(user, venue, p["asset"])
+            except Exception as e:
+                log.warning("clear leftover TP/SL %s %s: %s", venue, p["asset"], e)
         j.start(s_ord, "Placing order")
         fill = await self._place(user, venue, p["asset"], p["side"], r["qty"], p["leverage"], False)
         self._record_order(user, j, venue, p["asset"], p["side"], fill, False, p["leverage"])
         if not fill.ok:
             return {"venue": venue, "error": fill.error or "", "step": s_ord, "notional": r["notional"]}
         j.done(s_ord, f"Filled {fill.size:.6g} @ {fill.avg_px:,.6g}")
-        return {"venue": venue, "size": fill.size, "avg_px": fill.avg_px,
-                "fee": fill.fee + fill.builder_fee, "notional": fill.size * fill.avg_px}
+        out = {"venue": venue, "size": fill.size, "avg_px": fill.avg_px,
+               "fee": fill.fee + fill.builder_fee, "notional": fill.size * fill.avg_px}
+        tp, sl = p.get("tp"), p.get("sl")
+        old = tpsl.get(user["id"], venue, p["asset"]) if had_position else None
+        if not (tp or sl) and old and venue == "lighter":
+            tp, sl = old["tp"], old["sl"]       # Lighter TP/SL has a fixed size: resize it
+        if tp or sl:
+            s_t = j.step("tpsl" + tag, "Setting take profit / stop loss")
+            j.start(s_t)
+            try:
+                j.done(s_t, await self._tpsl_place(user, venue, p["asset"], tp, sl))
+            except Exception as e:
+                # the position is open either way: say so plainly, don't fail the trade
+                s_t["status"], s_t["detail"] = "failed", _plain(e)
+                out["tpsl_error"] = _plain(e)
+        return out
+
+    # ==== TP/SL (app/tpsl.py) ============================================
+    async def _tpsl_job(self, j: Job) -> dict:
+        """Set, change or remove TP/SL on an open position."""
+        p, user = j.params, j.user
+        venue, asset, tp, sl = p["venue"], p["asset"], p.get("tp"), p.get("sl")
+        if not tpsl.supported(venue, settings.live):
+            raise JobFailed(f"take profit / stop loss isn't available on {VENUES[venue].name} yet")
+        s = j.step("tpsl", "Removing take profit / stop loss" if not (tp or sl)
+                   else "Setting take profit / stop loss")
+        j.start(s)
+        if not (tp or sl):
+            await self._tpsl_clear(user, venue, asset)
+            j.done(s, "Removed")
+        else:
+            j.done(s, await self._tpsl_place(user, venue, asset, tp, sl))
+        return {"venue": venue, "asset": asset, "tp": tp, "sl": sl}
+
+    async def _tpsl_clear(self, user: dict, venue: str, asset: str) -> None:
+        row = tpsl.get(user["id"], venue, asset)
+        if settings.live and venue in tpsl.NATIVE:
+            await self.acc.driver(venue).trader(user).clear_tpsl(asset, row["refs"] if row else None)
+        tpsl.drop(user["id"], venue, asset)
+
+    async def _tpsl_place(self, user: dict, venue: str, asset: str,
+                          tp: float | None, sl: float | None) -> str:
+        """Replace this position's TP/SL with these levels; returns a step detail."""
+        st = await self.acc.venue_state(user, venue)
+        pos = next((x for x in st.positions if x.asset == asset), None)
+        if not pos:
+            raise JobFailed(f"no open {asset} position on {VENUES[venue].name}")
+        side = "long" if pos.size > 0 else "short"
+        bad = tpsl.validate(side, pos.mark or pos.entry, tp, sl, pos.liq_price)
+        if bad:
+            raise JobFailed(bad)
+        refs: dict = {}
+        if settings.live:
+            t = self.acc.driver(venue).trader(user)
+            row = tpsl.get(user["id"], venue, asset)
+            await t.clear_tpsl(asset, row["refs"] if row else None)
+            tpsl.drop(user["id"], venue, asset)
+            refs = await t.set_tpsl(asset, side == "long", abs(pos.size), tp, sl)
+        tpsl.save(user["id"], venue, asset, side, tp, sl, refs)
+        return " · ".join(x for x in (f"TP {tp:,.6g}" if tp else "", f"SL {sl:,.6g}" if sl else "") if x)
+
+    async def refresh_tpsl(self) -> None:
+        """Lighter trigger orders expire after 28 days: re-place ours at 21."""
+        cutoff = time.time() - tpsl.REFRESH_AFTER_S
+        for r in db.q("SELECT * FROM tpsl WHERE venue='lighter' AND placed_at < ?", (cutoff,)):
+            user = db.one("SELECT * FROM users WHERE id=?", (r["user_id"],))
+            try:
+                await self._tpsl_place(user, r["venue"], r["asset"], r["tp"], r["sl"])
+                log.info("refreshed lighter TP/SL user %s %s", r["user_id"], r["asset"])
+            except Exception as e:
+                log.warning("refresh lighter TP/SL user %s %s: %s", r["user_id"], r["asset"], e)
+                if "no open" in str(e):
+                    tpsl.drop(r["user_id"], r["venue"], r["asset"])
 
     async def _place(self, user, venue, asset, side, qty, leverage, reduce_only):
         if not settings.live:
@@ -391,6 +488,10 @@ class JobRunner:
                                            (user["id"], venue, asset)))
             pnl = closed[-1]["pnl"] if closed else None
         j.done(s, f"Closed {fill.size:.6g} @ {fill.avg_px:,.6g}")
+        try:                                    # its TP/SL must not outlive it
+            await self._tpsl_clear(user, venue, asset)
+        except Exception as e:
+            log.warning("clear TP/SL after close %s %s: %s", venue, asset, e)
         return {"venue": venue, "size": fill.size, "avg_px": fill.avg_px, "realized_pnl": pnl,
                 "notional": fill.size * fill.avg_px, "side": "long" if side == "sell" else "short"}
 

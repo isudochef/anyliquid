@@ -747,3 +747,18 @@ body:has(.sheet-backdrop) { overflow: hidden; }          /* the page doesn't scr
 .pop-title span { float: right; font-size: 12px; color: var(--muted); }
 .pop-cost { color: var(--text); font-family: var(--mono); font-weight: 600; }
 .pop-row.on .pop-cost { color: var(--up); }
+
+/* ---------- TP / SL ---------- */
+.tpsl-btn { margin-left: auto; padding: 6px 12px; border: 2px solid var(--edge); border-radius: 999px; font-weight: 600; font-size: 14px; background: var(--surface); min-height: 36px; }
+.tpsl-btn.on { background: var(--sign); }
+.ts-type { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tpsl-row { display: grid; gap: 8px; margin: 14px 0 6px; }
+.tpsl-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 16px; }
+.tpsl-head span { font-family: var(--mono); font-weight: 600; }
+.tpsl-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.tpsl-chips button { padding: 8px 12px; min-height: 38px; border: 2px solid var(--edge); border-radius: 10px; background: var(--surface); font-family: var(--mono); font-weight: 600; font-size: 14px; }
+.tpsl-chips button:active { background: var(--sign); }
+.tpsl-chips button.clear { font-family: inherit; color: var(--muted); border-color: var(--line); }
+.tpsl-line { align-items: center; }
+.job-tpsl { display: block; margin-top: 6px; font-weight: 600; }
+.job-tpsl.warn { color: var(--warn); font-weight: 500; }

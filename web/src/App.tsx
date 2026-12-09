@@ -189,7 +189,7 @@ export default function App({ cfg, wallet, email, onLogout, onExport }:
         </nav>)}
       {posSheet && <PositionSheet target={posSheet} positions={pf?.positions ?? []} cfg={cfg} busy={busy}
         market={tradable.find(m => m.asset === (posSheet.kind === "open" ? posSheet.asset : posSheet.c.asset))}
-        onDismiss={() => setPosSheet(null)} onClosePos={p => closePos(p)}
+        onDismiss={() => setPosSheet(null)} onClosePos={p => closePos(p)} onJob={start}
         onAsset={a => { setPosSheet(null); go(`asset/${a}`); }}
         onTrade={(a, side) => { setPosSheet(null); go(`asset/${a}/${side}`); }} />}
       {deposit && <DepositSheet cfg={cfg} address={wallet.address} onClose={() => setDeposit(false)} onFaucet={faucet} />}
