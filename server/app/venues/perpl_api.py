@@ -52,6 +52,8 @@ SEL = {k: _selector(v) for k, v in _SIGS.items()}
 
 # OrderType / OrderFlags / OrderStatus (types-and-errors)
 OPEN_LONG, OPEN_SHORT, CLOSE_LONG, CLOSE_SHORT = 1, 2, 3, 4
+CANCEL = 5
+GTE_MARK, LTE_MARK = 3, 4          # trigger conditions (tpc) on the mark price
 FLAG_IOC = 4
 ST_FILLED, ST_CANCELED, ST_EXPIRED, ST_FAILED = 4, 5, 6, 7
 FINAL = {ST_FILLED, ST_CANCELED, ST_EXPIRED, ST_FAILED}

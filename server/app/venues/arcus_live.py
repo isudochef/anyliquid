@@ -35,6 +35,9 @@ from . import arcus_api as A
 from .base import AccountState, Fill, Position
 from .driver import DepositFailed, FundCtx, VenueDriver
 
+TPSL_TTL_S = 28 * 86400      # TP/SL legs need a goodTilTime; tpsl.refresh re-places them
+TPSL_BOUND = 0.09            # market leg's price bound vs its trigger (Arcus allows 10%)
+
 log = logging.getLogger("arcus")
 ORDER_WAIT_S = 20
 INVITE_TRIES = 3
@@ -187,6 +190,69 @@ class ArcusTrader:
             await asyncio.sleep(0.5)
         return Fill(True, filled, _f(o.get("avgFillPrice")) or float(px), fee, 0.0, ref=oid,
                     raw={"order": o})
+
+
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """Position TP/SL: batchPlaceOrders grouping positionTpsl, quantity 0
+        (the engine sizes each leg to the whole position when it fires),
+        MARKET legs triggered by the mark price, each signed with op 4. Arcus
+        allows one TP and one SL per market, so clear_tpsl runs first."""
+        vm = self.hub.market(asset, "arcus")
+        await self.src._markets()
+        m = self.src.by_id[int(vm.native)]
+        side = "sell" if long else "buy"
+        ts = time.time_ns()
+        good_til = int(time.time() * 1e6) + TPSL_TTL_S * 10 ** 6
+        orders = []
+        for kind, px in (("TAKE_PROFIT", tp), ("STOP_LOSS", sl)):
+            if not px:
+                continue
+            stop = A.snap_price(m, px, "buy")                 # trigger on its tick
+            # worst fill once triggered: must be within 10% of stopPrice (Arcus rule)
+            bound = A.snap_price(m, px * (1 - TPSL_BOUND if long else 1 + TPSL_BOUND), side)
+            cid = secrets.token_hex(16)
+            payload = A.order_payload(self.owner, m, side, bound, A.Decimal(0), True, good_til, ts, cid, op=4)
+            orders.append({"address": self.owner, "accountIndex": 0, "marketId": m["marketId"],
+                           "orderSide": "BUY" if side == "buy" else "SELL", "orderType": "MARKET",
+                           "quantity": "0", "price": A.dstr(bound), "timeInForce": "IOC",
+                           "tpslType": kind, "stopPrice": A.dstr(stop), "reduceOnly": True,
+                           "timestamp": ts, "goodTilTime": str(good_til), "clientId": cid,
+                           "signature": self.key.sign_hex(payload)})
+        async with self._lock:
+            status, res = await A.signed_batch(self.http, self.key,
+                                               {"grouping": "positionTpsl", "orders": orders}, ts, self.owner)
+        rows = res.get("responses") or []
+        bad = [r for r in rows if str(r.get("status")).upper() in ("ERROR", "REJECTED")]
+        if status >= 400 or bad or len(rows) != len(orders):
+            msg = "; ".join(str(r.get("error") or r.get("status")) for r in bad) or res.get("error") or res
+            if any(r.get("orderId") for r in rows):          # never leave half a TP/SL behind
+                try:
+                    await self.clear_tpsl(asset)
+                except Exception as e:
+                    log.warning("arcus TP/SL rollback %s: %s", asset, e)
+            raise RuntimeError(f"Arcus TP/SL: {msg}")
+        return {"ids": [str(r.get("orderId")) for r in rows if r.get("orderId")]}
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """Cancel every untriggered TP/SL on this market (ours or leftovers)."""
+        vm = self.hub.market(asset, "arcus")
+        await self.src._markets()
+        m = self.src.by_id[int(vm.native)]
+        d = await A.get(self.http, "/v1/openOrders", {"address": self.owner, "status": "UNTRIGGERED"})
+        for o in d.get("orders") or []:
+            if int(o.get("marketId", -1)) != int(m["marketId"]) or not o.get("tpslType"):
+                continue
+            ts = time.time_ns()
+            body = {"kind": "orderId", "orderId": str(o["orderId"]), "address": self.owner,
+                    "marketId": m["marketId"], "accountIndex": 0}
+            async with self._lock:
+                status, res = await A.signed_order(self.http, self.key, "/v1/cancelOrder",
+                                                   A.cancel_payload(self.owner, m, str(o["orderId"]), ts),
+                                                   body, ts, self.owner)
+            if status >= 400:
+                raise RuntimeError(f"Arcus cancel {o['orderId']}: {res.get('error') or res}")
 
 
 class ArcusDriver(VenueDriver):

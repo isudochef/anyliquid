@@ -295,6 +295,26 @@ async def signed_order(http: httpx.AsyncClient, key: ArcusKey, path: str, payloa
     return r.status_code, d
 
 
+def cancel_payload(address: str, m: dict, order_id: str, ts: int) -> str:
+    """cancelOrder's signed bytes (op 2), by server order id."""
+    return f'{{"ad":"{address.lower()}","ai":0,"ct":{ts},"id":"{order_id}","m":{m["marketId"]},"op":2,"v":1}}'
+
+
+async def signed_batch(http: httpx.AsyncClient, key: ArcusKey, body: dict, ts: int,
+                       address: str) -> tuple[int, dict]:
+    """batchPlaceOrders: each order carries its own signature; the header one
+    must be present but isn't verified (Arcus docs), so it repeats the first."""
+    r = await http.post(f"{settings.arcus_api}/v1/batchPlaceOrders", params={"address": address},
+                        content=canon(body), headers={**UA, "X-API-Key": key.public_hex,
+                                                      "X-Timestamp": str(ts),
+                                                      "X-Signature": body["orders"][0]["signature"]})
+    try:
+        d = r.json()
+    except Exception:
+        d = {"error": r.text[:300]}
+    return r.status_code, d
+
+
 async def signed_call(http: httpx.AsyncClient, key: ArcusKey, path: str, body: dict | None,
                       address: str, method: str = "POST") -> dict:
     """Scheme 2: ed25519(timestamp + action + canonical body)."""
@@ -311,10 +331,12 @@ async def signed_call(http: httpx.AsyncClient, key: ArcusKey, path: str, body: d
 
 
 def order_payload(address: str, m: dict, side: str, price: Decimal, qty: Decimal,
-                  reduce_only: bool, good_til_us: int, ts: int, client_id: str) -> str:
-    """placeOrder's signed bytes: alphabetical keys, no whitespace, IOC (t=2)."""
+                  reduce_only: bool, good_til_us: int, ts: int, client_id: str, op: int = 1) -> str:
+    """placeOrder's signed bytes: alphabetical keys, no whitespace, IOC (t=2).
+    op 4 (placeUntriggered) signs a TP/SL leg: same fields, so a TP/SL
+    signature can't be replayed as a plain order."""
     return (f'{{"ad":"{address.lower()}","ai":0,"c":"{client_id}","ct":{ts},'
-            f'"g":{good_til_us * 1000},"m":{m["marketId"]},"op":1,"p":{to_ticks(m, price)},'
+            f'"g":{good_til_us * 1000},"m":{m["marketId"]},"op":{op},"p":{to_ticks(m, price)},'
             f'"q":{to_quantums(m, qty)},"r":{1 if reduce_only else 0},'
             f'"s":{0 if side == "buy" else 1},"t":2,"v":1}}')
 

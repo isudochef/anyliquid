@@ -58,7 +58,7 @@ async def lifespan(_app):
 
 
 async def _refresh_tpsl():
-    """Every 6 h: re-place Lighter TP/SL before its 28-day expiry (tpsl.py)."""
+    """Every 6 h: re-place Lighter / Arcus TP/SL before its 28-day expiry (tpsl.py)."""
     while True:
         await asyncio.sleep(6 * 3600)
         if not maintenance.paused():

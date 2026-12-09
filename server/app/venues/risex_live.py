@@ -204,6 +204,56 @@ class RisexTrader:
                     raw={"res": res, "tx": res.get("tx_hash")})
 
 
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def _market_id(self, asset: str) -> int:
+        vm = self.hub.market(asset, "risex")             # same lookup as place()
+        await self.src._markets()
+        return int(self.src.by_id[int(vm.native)]["market_id"])
+
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """POST /v1/orders/tpsl per leg: size_percent_bps 10000 (the full
+        position, resized as it changes), market on the mark price, signed by
+        the trading key. RISEx executes it through its OperatorHub, which the
+        wallet allowed once (RisexDriver.ensure_tpsl_allowance)."""
+        dom, _ = await self.v.config()
+        mid = await self._market_id(asset)
+        ids: list[str] = []
+        try:
+            for kind, px in (("TAKE_PROFIT", tp), ("STOP_LOSS", sl)):
+                if not px:
+                    continue
+                b = {"account": self.owner, "market_id": str(mid), "side": "SELL" if long else "BUY",
+                     "size": "0", "stop_type": kind, "order_type": "MARKET",
+                     "stop_price": f"{px:.10g}", "limit_price": "0", "stop_price_option": "MARK_PRICE",
+                     "tif": "IOC", "deadline": int(time.time()) + PERMIT_TTL_S, "size_percent_bps": 10000}
+                sig = self.signer.sign(R.place_tpsl_td(dom, b))
+                res = await R.post(self.http, "/v1/orders/tpsl",
+                                   {**b, "signer": self.signer.address,
+                                    "signature": "0x" + sig.signature.hex().removeprefix("0x")})
+                if not res.get("order_id"):
+                    raise RuntimeError(f"RISEx TP/SL: {res}")
+                ids.append(str(res["order_id"]))
+        except Exception:
+            if ids:
+                try:
+                    await self.clear_tpsl(asset)
+                except Exception as e:
+                    log.warning("risex TP/SL rollback %s: %s", asset, e)
+            raise
+        return {"ids": ids}
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """Cancel every accepted TP/SL on this market (RISEx's cancel-all)."""
+        dom, _ = await self.v.config()
+        mid = await self._market_id(asset)
+        deadline = int(time.time()) + PERMIT_TTL_S
+        sig = self.signer.sign(R.cancel_all_tpsl_td(dom, self.owner, mid, deadline))
+        await R.post(self.http, "/v1/orders/tpsl/cancel-all", {
+            "account": self.owner, "market_id": str(mid), "signer": self.signer.address,
+            "signature": "0x" + sig.signature.hex().removeprefix("0x"), "deadline": deadline})
+
+
 class RisexDriver(VenueDriver):
     id = "risex"
     onboard_before_funding = True     # access (invite code) is settled before money moves
@@ -217,6 +267,46 @@ class RisexDriver(VenueDriver):
     def _make_trader(self, user):
         return RisexTrader(self.hub, self.venue, user["address"],
                            R.Signer(decrypt(self.va(user)["agent_key_enc"])))
+
+    async def ensure_tpsl_allowance(self, job, user) -> None:
+        """RISEx executes TP/SL through its OperatorHub, which the wallet must
+        allow once: a budget (notional it may fill) until an expiry. An active
+        allowance can't be replaced before it expires, so we only ask when
+        there is none or it has expired."""
+        addr = user["address"]
+        st = await R.get(self.http, "/v1/auth/allowance-status", {"account": addr})
+        if st.get("status") == "active" and int(st.get("allowance_expiry") or 0) > time.time() + 86400:
+            return
+        if st.get("status") == "active":
+            log.warning("risex TP/SL allowance for user %s expires within a day", user["id"])
+            return
+        if job is None:
+            raise RuntimeError("RISEx needs a one-time approval for TP/SL: set it again from the position")
+        dom, addrs = await self.venue.config()
+        operator = addrs.get("operator_hub") or addrs.get("operatorHub")
+        if not operator:
+            raise RuntimeError("RISEx didn't publish its TP/SL executor address")
+        ns = await R.get(self.http, f"/v1/nonce-state/{addr.lower()}")
+        anchor, bit = int(ns["nonce_anchor"]), int(ns["current_bitmap_index"])
+        if bit > 207:
+            anchor, bit = anchor + 1, 0
+        expiry = int(time.time()) + R.TPSL_ALLOWANCE_DAYS * 86400
+        budget = R.TPSL_BUDGET_USD * 10 ** 18
+        td = R.permit_single_td(dom, addr, operator, budget, expiry, anchor, bit)
+        res = await job.ask({"kind": "sign", "requests": [
+            {"id": "risex_tpsl", "kind": "typed_data", "typed_data": td,
+             "label": "Let RISEx run your take profit / stop loss (one time)"}]})
+        sig = res.get("risex_tpsl")
+        if not sig:
+            raise RuntimeError("missing signature for RISEx TP/SL")
+        if R.recover(td, sig).lower() != addr.lower():
+            raise RuntimeError("that signature isn't from your wallet")
+        out = await R.post(self.http, "/v1/auth/approve-single", {
+            "account": addr, "operator": operator, "budget": str(budget), "allowance_expiry": expiry,
+            "nonce_anchor": str(anchor), "nonce_bitmap_index": bit,
+            "signature": "0x" + sig.removeprefix("0x")})
+        if not out.get("success"):
+            raise RuntimeError(f"RISEx didn't accept the TP/SL approval: {out}")
 
     async def has_access(self, user) -> bool:
         d = await R.get(self.http, f"/v1/invite/check/{user['address'].lower()}")

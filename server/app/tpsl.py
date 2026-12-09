@@ -12,6 +12,16 @@ while our server is down (deploys, crashes). Per venue (docs checked 2026-12-09)
                workingType=MARK_PRICE: close whatever position is open
   pacifica     position TP/SL (POST /positions/tpsl): no amount = full
                position, market on trigger, trigger_price_type=mark_price
+  arcus        position TP/SL (batchPlaceOrders grouping positionTpsl, quantity
+               0, legs signed with op 4), mark price; one TP + one SL per market,
+               legs expire (goodTilTime, 28 days: refresh() re-places them)
+  risex        POST /v1/orders/tpsl, size_percent_bps 10000 (full position,
+               resized with it), mark price, signed by the trading key; RISEx's
+               OperatorHub executes it under a budget the wallet approves once
+               (PermitSingle, 180 days); RISEx cancels them on a manual close
+  perpl        trigger orders kept and fired by Perpl's servers: reduce-only
+               Close orders with a mark-price condition, linked to the position
+               (Perpl cancels them when it closes); fixed size, re-applied on add
   veranta      TP/SL fields on each on-chain trade (Avantis design), set with a
                signed UpdateTpSlReq that Veranta's operator executes gaslessly;
                a new trade slot (adding to a position) gets them re-applied
@@ -31,10 +41,12 @@ import time
 
 from .db import db
 
-NATIVE = {"hyperliquid", "lighter", "aster", "pacifica", "veranta"}
+NATIVE = {"hyperliquid", "lighter", "aster", "pacifica", "veranta", "arcus", "risex", "perpl"}
+# trigger orders that expire: refresh() re-places them before they do
+EXPIRING = {"lighter", "arcus"}
 # TP/SL tied to a fixed size or to individual trades: re-applied when the position grows
-REAPPLY_ON_ADD = {"lighter", "veranta"}
-REFRESH_AFTER_S = 21 * 86400          # Lighter trigger orders expire after 28 days
+REAPPLY_ON_ADD = {"lighter", "veranta", "perpl"}
+REFRESH_AFTER_S = 21 * 86400          # Lighter / Arcus trigger orders expire after 28 days
 
 db.x("""CREATE TABLE IF NOT EXISTS tpsl (
     user_id INTEGER NOT NULL, venue TEXT NOT NULL, asset TEXT NOT NULL,

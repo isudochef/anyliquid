@@ -1012,3 +1012,139 @@ def test_outside_close_estimate_when_no_fills(monkeypatch):
     assert asyncio.run(outside.sync(acc, set(), {"id": uid}, states)) == 1
     c = history.build(db.q("SELECT * FROM orders WHERE user_id=?", (uid,)))[0][-1]
     assert c["how"] == "sl" and c["estimated"] and c["exit"] == 3150.0       # nearest level to the price
+
+
+def test_arcus_position_tpsl_legs_signed_op4(monkeypatch):
+    import json as _json
+    from types import SimpleNamespace as NS
+    from app.venues import arcus_api as A, arcus_live
+    m = {"marketId": 1, "tickSize": "0.1", "stepSize": "0.00000001", "baseAsset": "BTC",
+         "tickTiers": [{"tick": "0.1"}]}
+    sent = {}
+
+    async def signed_batch(http, key, body, ts, address):
+        sent["body"], sent["ts"] = body, ts
+        return 202, {"responses": [{"orderId": "a1", "status": "ACCEPTED"}, {"orderId": "a2", "status": "ACCEPTED"}]}
+
+    monkeypatch.setattr(A, "signed_batch", signed_batch)
+    key, _ = A.ArcusKey.new()
+
+    class Src:
+        by_id = {1: m}
+        async def _markets(self): pass
+
+    t = arcus_live.ArcusTrader.__new__(arcus_live.ArcusTrader)
+    t.hub = NS(market=lambda a, v: NS(native="1"), ex={"arcus": Src()})
+    t.owner, t.key, t.http, t._lock = "0xabc0000000000000000000000000000000000001", key, None, asyncio.Lock()
+    monkeypatch.setattr(type(t), "src", property(lambda s: Src()), raising=False)
+    refs = asyncio.run(t.set_tpsl("BTC", True, 0.01, 110000.0, 90000.0))          # a LONG
+    b = sent["body"]
+    assert b["grouping"] == "positionTpsl" and refs == {"ids": ["a1", "a2"]}
+    tp, sl = b["orders"]
+    assert (tp["tpslType"], tp["stopPrice"], sl["tpslType"], sl["stopPrice"]) == ("TAKE_PROFIT", "110000", "STOP_LOSS", "90000")
+    for o in (tp, sl):
+        assert o["orderSide"] == "SELL" and o["quantity"] == "0" and o["reduceOnly"] is True
+        assert o["orderType"] == "MARKET" and o["timestamp"] == sent["ts"]
+        assert abs(float(o["price"]) / float(o["stopPrice"]) - 1) < 0.10          # Arcus's 10% bound
+        payload = A.order_payload(t.owner, m, "sell", A.Decimal(o["price"]), A.Decimal(0), True,
+                                  int(o["goodTilTime"]), o["timestamp"], o["clientId"], op=4)
+        assert '"op":4' in payload and '"q":0' in payload and '"r":1' in payload
+        key.sk.public_key().verify(bytes.fromhex(o["signature"]), payload.encode())   # raises if wrong
+    # a rejected leg is an error, not a silent half TP/SL
+    async def rejecting(http, key, body, ts, address):
+        return 200, {"responses": [{"orderId": "a1", "status": "ACCEPTED"},
+                                   {"status": "ERROR", "error": "POSITION_TPSL_ALREADY_EXISTS"}]}
+    monkeypatch.setattr(A, "signed_batch", rejecting)
+    cleared = []
+    async def clear(asset, refs=None): cleared.append(asset)
+    t.clear_tpsl = clear
+    with pytest.raises(RuntimeError, match="ALREADY_EXISTS"):
+        asyncio.run(t.set_tpsl("BTC", True, 0.01, 110000.0, 90000.0))
+    assert cleared == ["BTC"]                                                # the accepted leg is rolled back
+    assert A.cancel_payload(t.owner, m, "ff01", 5) == \
+        '{"ad":"0xabc0000000000000000000000000000000000001","ai":0,"ct":5,"id":"ff01","m":1,"op":2,"v":1}'
+
+
+def test_risex_tpsl_signed_by_trading_key(monkeypatch):
+    from types import SimpleNamespace as NS
+    from eth_account import Account
+    from app.venues import risex_api as R, risex_live
+    posts = []
+
+    async def post(http, path, body, base=None):
+        posts.append((path, body))
+        return {"order_id": f"u{len(posts)}"} if path == "/v1/orders/tpsl" else {"success": True}
+
+    monkeypatch.setattr(R, "post", post)
+    dom = {"name": "RISEx", "version": "1", "chainId": R.CHAIN_ID,
+           "verifyingContract": "0x0000000000000000000000000000000000000abc"}
+
+    class Venue:
+        async def config(self): return dom, {"operator_hub": "0x00000000000000000000000000000000000000f1"}
+
+    class Src:
+        by_id = {7: {"market_id": "7"}}
+        async def _markets(self): pass
+
+    signer, _ = R.Signer.new()
+    t = risex_live.RisexTrader.__new__(risex_live.RisexTrader)
+    t.v, t.http, t.signer = Venue(), None, signer
+    t.owner = "0x1111111111111111111111111111111111111111"
+    t.hub = NS(market=lambda a, v: NS(native="7"), ex={"risex": Src()})
+    monkeypatch.setattr(type(t), "src", property(lambda s: Src()), raising=False)
+    refs = asyncio.run(t.set_tpsl("BTC", True, 0.01, 110000.0, 90000.0))       # a LONG
+    assert refs == {"ids": ["u1", "u2"]}
+    (p1, tp), (p2, sl) = posts
+    assert p1 == p2 == "/v1/orders/tpsl"
+    assert (tp["stop_type"], tp["stop_price"], sl["stop_type"], sl["stop_price"]) == \
+        ("TAKE_PROFIT", "110000", "STOP_LOSS", "90000")
+    for b in (tp, sl):
+        assert b["side"] == "SELL" and b["size_percent_bps"] == 10000 and b["order_type"] == "MARKET"
+        assert b["stop_price_option"] == "MARK_PRICE" and b["tif"] == "IOC" and b["signer"] == signer.address
+        msg = {k: v for k, v in b.items() if k not in ("signer", "signature")}
+        assert R.recover(R.place_tpsl_td(dom, msg), b["signature"]) == signer.address
+    td = R.place_tpsl_td(dom, {k: v for k, v in tp.items() if k not in ("signer", "signature")})["message"]
+    assert (td["side"], td["stopType"], td["orderType"], td["stopPriceOption"], td["tif"]) == (1, 0, 0, 1, 3)
+    posts.clear()
+    asyncio.run(t.clear_tpsl("BTC"))
+    path, b = posts[0]
+    assert path == "/v1/orders/tpsl/cancel-all" and b["market_id"] == "7"
+    assert R.recover(R.cancel_all_tpsl_td(dom, t.owner, 7, b["deadline"]), b["signature"]) == signer.address
+    # the wallet's one-time executor allowance
+    wallet = Account.create()
+    td = R.permit_single_td(dom, wallet.address, "0x00000000000000000000000000000000000000f1",
+                            R.TPSL_BUDGET_USD * 10 ** 18, 2_000_000_000, 5, 3)
+    from eth_account.messages import encode_typed_data
+    sig = wallet.sign_message(encode_typed_data(full_message=R.full(td))).signature.hex()
+    assert R.recover(td, sig) == wallet.address and td["message"]["budget"] < 2 ** 96
+
+
+def test_perpl_tpsl_trigger_orders(monkeypatch):
+    from types import SimpleNamespace as NS
+    from app.venues import perpl_api as P, perpl_live
+    sent = []
+    m = {"id": 3, "config": {"price_decimals": 1, "size_decimals": 4}, "order_ttl_blocks": 20}
+
+    t = perpl_live.PerplTrader.__new__(perpl_live.PerplTrader)
+    t._lock, t._rq = asyncio.Lock(), 0
+    t.hub = NS(market=lambda a, v: NS(native="3"))
+    src = NS(by_id={3: m}, head_block=lambda: _ret(1000))
+    monkeypatch.setattr(type(t), "src", property(lambda s: src))
+
+    async def account(): return {"id": 9, "lfr": 41}
+    async def positions(): return [{"mkt": 3, "pid": 555, "s": 2500, "sd": 2}]      # a SHORT
+    async def post(specs):
+        sent.append(specs)
+        return [{"rq": s["rq"]} for s in specs]
+    t.account, t.positions, t._post = account, positions, post
+    refs = asyncio.run(t.set_tpsl("ETH", False, 0.25, 2700.0, 3150.0))
+    tp, sl = sent[0]
+    assert refs == {"rq": [42, 43]}
+    for o in (tp, sl):
+        assert o["t"] == P.CLOSE_SHORT and o["lp"] == 555 and o["s"] == 2500 and o["lb"] == 0 and o["p"] == 0
+    assert (tp["tp"], tp["tpc"]) == (27000, P.LTE_MARK)        # short TP: price falls to it
+    assert (sl["tp"], sl["tpc"]) == (31500, P.GTE_MARK)        # short SL: price rises to it
+
+
+async def _ret(v):
+    return v

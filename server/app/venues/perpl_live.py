@@ -193,6 +193,68 @@ class PerplTrader:
                     raw={"rq": rq, "order": o})
 
 
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def _post(self, specs: list[dict]) -> list[dict]:
+        body = json.dumps({"d": specs}, separators=(",", ":")).encode()
+        res = await P.signed(self.http, self.key, "POST", "/v1/trading/orders", body)
+        top = (res or {}).get("status") or {}
+        if top.get("code"):
+            raise RuntimeError(f"Perpl: {top.get('error') or top}")
+        return (res or {}).get("statuses") or []
+
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """Trigger orders kept and fired by Perpl's servers: reduce-only Close
+        orders with a mark-price condition (tpc), linked to the position (lp)
+        so Perpl cancels them when it closes. Sized to the position now
+        (tpsl.REAPPLY_ON_ADD re-places them when it grows)."""
+        vm = self.hub.market(asset, "perpl")
+        m = self.src.by_id[int(vm.native)]
+        pd = m["config"]["price_decimals"]
+        async with self._lock:
+            acc = await self.account()
+            pos = next((p for p in await self.positions() if p["mkt"] == m["id"]), None)
+            if not acc or not pos:
+                raise RuntimeError("no Perpl position to attach TP/SL to")
+            specs = []
+            for px, cond in ((tp, P.GTE_MARK if long else P.LTE_MARK), (sl, P.LTE_MARK if long else P.GTE_MARK)):
+                if not px:
+                    continue
+                self._rq = rq = max(self._rq, int(acc.get("lfr") or 0)) + 1
+                specs.append({"rq": rq, "mkt": m["id"], "acc": acc["id"],
+                              "t": P.CLOSE_LONG if long else P.CLOSE_SHORT, "p": 0, "s": pos["s"],
+                              "tp": int(round(px * 10 ** pd)), "tpc": cond, "lp": pos["pid"],
+                              "fl": P.FLAG_IOC, "lv": 0, "lb": 0})   # lb 0: required for triggers
+            statuses = await self._post(specs)
+        errs = [s.get("error") or s.get("code") for s in statuses if s.get("code") or s.get("error")]
+        if errs or len(statuses) != len(specs):
+            await self.clear_tpsl(asset)                 # never leave half a TP/SL behind
+            raise RuntimeError(f"Perpl TP/SL: {'; '.join(map(str, errs)) or statuses}")
+        return {"rq": [s["rq"] for s in specs]}
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """Cancel every untriggered trigger order on this market."""
+        vm = self.hub.market(asset, "perpl")
+        m = self.src.by_id[int(vm.native)]
+        async with self._lock:
+            acc = await self.account()
+            if not acc:
+                return
+            d = await P.signed(self.http, self.key, "GET", "/v1/trading/orders")
+            mine = [o for o in (d or {}).get("d") or []
+                    if o.get("mkt") == m["id"] and o.get("tp") and not o.get("r")]
+            if not mine:
+                return
+            head = await self.src.head_block()
+            specs = []
+            for o in mine:
+                self._rq = rq = max(self._rq, int(acc.get("lfr") or 0)) + 1
+                specs.append({"rq": rq, "mkt": m["id"], "acc": acc["id"], "oid": o["oid"], "t": P.CANCEL,
+                              "s": 0, "fl": 0, "lv": 0,
+                              "lb": head + int(m.get("order_ttl_blocks") or 20) * 6 // 10})
+            await self._post(specs)
+
+
 class PerplDriver(VenueDriver):
     id = "perpl"
 

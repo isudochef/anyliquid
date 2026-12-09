@@ -201,6 +201,61 @@ def withdraw_td(domain: dict, account: str, amount_units: int, fee_units: int, n
                                     "verifier": domain["verifyingContract"]}}}
 
 
+# ---- TP/SL (developer.rise.trade: Place TP/SL order, Approve PermitSingle) ------
+# uint8 codes in the signed data. The docs give the names only; these follow the
+# order the API lists them in, which matches the documented order flags (side
+# 1=Sell, orderType 0=Market). Fails safe: the body carries the names and RISEx
+# rebuilds the signed data from them, so a wrong code is a rejected signature,
+# never a different order.
+SIDE = {"BUY": 0, "SELL": 1}
+STOP_TYPE = {"TAKE_PROFIT": 0, "STOP_LOSS": 1}
+ORDER_TYPE = {"MARKET": 0, "LIMIT": 1}
+STOP_PRICE_OPTION = {"LAST_TRADED_PRICE": 0, "MARK_PRICE": 1}
+TIF = {"GTC": 0, "GTT": 1, "FOK": 2, "IOC": 3}
+TPSL_BUDGET_USD = 1_000_000          # notional RISEx's executor may fill for TP/SL
+TPSL_ALLOWANCE_DAYS = 180
+
+
+def place_tpsl_td(domain: dict, b: dict) -> dict:
+    """PlaceTpslOrder, signed by the trading key, from the request body `b`."""
+    return {"domain": domain, "primaryType": "PlaceTpslOrder",
+            "types": {"PlaceTpslOrder": [
+                {"name": "account", "type": "address"}, {"name": "marketId", "type": "uint64"},
+                {"name": "side", "type": "uint8"}, {"name": "size", "type": "string"},
+                {"name": "stopType", "type": "uint8"}, {"name": "stopPrice", "type": "string"},
+                {"name": "limitPrice", "type": "string"}, {"name": "orderType", "type": "uint8"},
+                {"name": "stopPriceOption", "type": "uint8"}, {"name": "tif", "type": "uint8"},
+                {"name": "deadline", "type": "uint32"}, {"name": "sizePercentBps", "type": "uint32"}]},
+            "message": {"account": b["account"], "marketId": int(b["market_id"]), "side": SIDE[b["side"]],
+                        "size": b["size"], "stopType": STOP_TYPE[b["stop_type"]],
+                        "stopPrice": b["stop_price"], "limitPrice": b["limit_price"],
+                        "orderType": ORDER_TYPE[b["order_type"]],
+                        "stopPriceOption": STOP_PRICE_OPTION[b["stop_price_option"]],
+                        "tif": TIF[b["tif"]], "deadline": b["deadline"],
+                        "sizePercentBps": b["size_percent_bps"]}}
+
+
+def cancel_all_tpsl_td(domain: dict, account: str, market_id: int, deadline: int) -> dict:
+    return {"domain": domain, "primaryType": "CancelAllTpslOrders",
+            "types": {"CancelAllTpslOrders": [
+                {"name": "account", "type": "address"}, {"name": "marketId", "type": "uint64"},
+                {"name": "deadline", "type": "uint32"}]},
+            "message": {"account": account, "marketId": market_id, "deadline": deadline}}
+
+
+def permit_single_td(domain: dict, account: str, operator: str, budget_wad: int, expiry: int,
+                     anchor: int, bit: int) -> dict:
+    """What the WALLET signs once: RISEx's executor (OperatorHub) may fill up to
+    `budget` of TP/SL orders for this account until `expiry`."""
+    return {"domain": domain, "primaryType": "PermitSingle",
+            "types": {"PermitSingle": [
+                {"name": "account", "type": "address"}, {"name": "operator", "type": "address"},
+                {"name": "budget", "type": "uint96"}, {"name": "allowanceExpiry", "type": "uint32"},
+                {"name": "nonceAnchor", "type": "uint48"}, {"name": "nonceBitmap", "type": "uint8"}]},
+            "message": {"account": account, "operator": operator, "budget": budget_wad,
+                        "allowanceExpiry": expiry, "nonceAnchor": anchor, "nonceBitmap": bit}}
+
+
 def compact_b64(sig) -> str:
     """eth_account signature -> EIP-2098 compact, base64 (permit.signature)."""
     r, s = sig.r.to_bytes(32, "big"), sig.s.to_bytes(32, "big")

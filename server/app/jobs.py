@@ -286,7 +286,7 @@ class JobRunner:
             s_t = j.step("tpsl" + tag, "Setting take profit / stop loss")
             j.start(s_t)
             try:
-                j.done(s_t, await self._tpsl_place(user, venue, p["asset"], tp, sl))
+                j.done(s_t, await self._tpsl_place(user, venue, p["asset"], tp, sl, j))
             except Exception as e:
                 # the position is open either way: say so plainly, don't fail the trade
                 s_t["status"], s_t["detail"] = "failed", _plain(e)
@@ -307,7 +307,7 @@ class JobRunner:
             await self._tpsl_clear(user, venue, asset)
             j.done(s, "Removed")
         else:
-            j.done(s, await self._tpsl_place(user, venue, asset, tp, sl))
+            j.done(s, await self._tpsl_place(user, venue, asset, tp, sl, j))
         return {"venue": venue, "asset": asset, "tp": tp, "sl": sl}
 
     async def _tpsl_clear(self, user: dict, venue: str, asset: str) -> None:
@@ -317,7 +317,7 @@ class JobRunner:
         tpsl.drop(user["id"], venue, asset)
 
     async def _tpsl_place(self, user: dict, venue: str, asset: str,
-                          tp: float | None, sl: float | None) -> str:
+                          tp: float | None, sl: float | None, job: "Job | None" = None) -> str:
         """Replace this position's TP/SL with these levels; returns a step detail."""
         st = await self.acc.venue_state(user, venue)
         pos = next((x for x in st.positions if x.asset == asset), None)
@@ -329,7 +329,10 @@ class JobRunner:
             raise JobFailed(bad)
         refs: dict = {}
         if settings.live:
-            t = self.acc.driver(venue).trader(user)
+            drv = self.acc.driver(venue)
+            if hasattr(drv, "ensure_tpsl_allowance"):          # RISEx: one wallet approval
+                await drv.ensure_tpsl_allowance(job, user)
+            t = drv.trader(user)
             row = tpsl.get(user["id"], venue, asset)
             if venue != "veranta":              # Veranta's update overwrites in place
                 await t.clear_tpsl(asset, row["refs"] if row else None)
@@ -339,15 +342,17 @@ class JobRunner:
         return " · ".join(x for x in (f"TP {tp:,.6g}" if tp else "", f"SL {sl:,.6g}" if sl else "") if x)
 
     async def refresh_tpsl(self) -> None:
-        """Lighter trigger orders expire after 28 days: re-place ours at 21."""
+        """Lighter / Arcus trigger orders expire after 28 days: re-place ours at 21."""
         cutoff = time.time() - tpsl.REFRESH_AFTER_S
-        for r in db.q("SELECT * FROM tpsl WHERE venue='lighter' AND placed_at < ?", (cutoff,)):
+        venues = sorted(tpsl.EXPIRING)
+        for r in db.q(f"SELECT * FROM tpsl WHERE venue IN ({','.join('?' * len(venues))}) AND placed_at < ?",
+                      (*venues, cutoff)):
             user = db.one("SELECT * FROM users WHERE id=?", (r["user_id"],))
             try:
                 await self._tpsl_place(user, r["venue"], r["asset"], r["tp"], r["sl"])
-                log.info("refreshed lighter TP/SL user %s %s", r["user_id"], r["asset"])
+                log.info("refreshed %s TP/SL user %s %s", r["venue"], r["user_id"], r["asset"])
             except Exception as e:
-                log.warning("refresh lighter TP/SL user %s %s: %s", r["user_id"], r["asset"], e)
+                log.warning("refresh %s TP/SL user %s %s: %s", r["venue"], r["user_id"], r["asset"], e)
                 if "no open" in str(e):
                     tpsl.drop(r["user_id"], r["venue"], r["asset"])
 
