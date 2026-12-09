@@ -875,3 +875,79 @@ def test_lighter_tpsl_reduce_only_triggers():
     assert refs["coi"] == [11, 12] and kw1["api_key_index"] == 3
     asyncio.run(t.clear_tpsl("BTC", refs))
     assert cancelled == [5]                                               # only the reduce-only trigger
+
+
+def test_pacifica_tpsl_signed_payload():
+    from app.venues.pacifica_live import PacificaTrader
+    seen = {}
+
+    class Ex:
+        async def initialize_client(self): pass
+        def market(self, symbol): return {"id": "BTC"}
+        def price_to_precision(self, symbol, px): return f"{px:.0f}"
+        def post_action_request(self, op, payload, params):
+            seen["op"], seen["payload"] = op, payload
+            return {"signed": True}
+        async def privatePostPositionsTpsl(self, req):
+            seen["req"] = req
+            return {"success": True}
+
+    t = PacificaTrader.__new__(PacificaTrader)
+    t.ex, t.hub = Ex(), _Hub(_VM("BTC/USDC:USDC"))
+    asyncio.run(t.set_tpsl("BTC", True, 0.1, 110000.0, 90000.0))     # a LONG
+    pl = seen["payload"]
+    assert seen["op"] == "set_position_tpsl" and seen["req"] == {"signed": True}
+    assert pl["side"] == "ask"                                         # closing side, per Pacifica's SDK
+    assert pl["take_profit"] == {"stop_price": "110000", "trigger_price_type": "mark_price"}
+    assert pl["stop_loss"] == {"stop_price": "90000", "trigger_price_type": "mark_price"}
+    assert "amount" not in pl["take_profit"] and "limit_price" not in pl["stop_loss"]   # full size, market
+    asyncio.run(t.set_tpsl("BTC", False, 0.1, 90000.0, None))         # a SHORT, TP only
+    assert seen["payload"]["side"] == "bid" and "stop_loss" not in seen["payload"]
+
+
+def test_veranta_tpsl_checks_intent_before_signing(monkeypatch):
+    from app.venues import veranta_api as V, veranta_live
+    owner = "0x1111111111111111111111111111111111111111"
+    puts, signed = [], []
+
+    def intent(tp, sl, idx=3, trader=owner):
+        return {"primaryType": "UpdateTpSlReq", "encodedIntent": "0xabc",
+                "domain": {"chainId": V.CHAIN_ID, "verifyingContract": V.TRADING_ROUTER},
+                "message": {"trader": trader, "_pairIndex": "0", "_index": str(idx),
+                            "_newTp": str(round(tp * V.P10)), "_newSl": str(round(sl * V.P10))}}
+
+    built = {}
+
+    async def txb(http, path, **q):
+        built.update(q)
+        return built.get("_reply") or intent(float(q["takeProfit"]), float(q["stopLoss"]))
+
+    class Http:
+        async def put(self, url, json=None, headers=None):
+            puts.append((url, json))
+            return type("R", (), {"status_code": 200, "text": "ok"})()
+
+    class Key:
+        def sign(self, i): signed.append(i); return "0xsig"
+
+    async def trades(pair=None):
+        return [{"index": 3, "closing": False}]
+
+    monkeypatch.setattr(V, "txb", txb)
+    t = veranta_live.VerantaTrader.__new__(veranta_live.VerantaTrader)
+    t.owner, t.http, t.key, t._lock = owner, Http(), Key(), asyncio.Lock()
+    t.trades = trades
+    p = {"index": 0}
+    asyncio.run(t._update_tpsl(p, {"index": 3}, 110000.0, 90000.0))
+    url, body = puts[0]
+    assert url.endswith(f"/price-triggers/global-tp-{owner}-0-3")
+    assert body == {"userIntent": "0xabc", "signedMessage": "0xsig"}
+    assert built["takeProfit"] == "110000" and built["stopLoss"] == "90000"
+    # Veranta answering with a different SL (or trader, or slot) is refused unsigned
+    for bad in (intent(110000.0, 80000.0), intent(110000.0, 90000.0, idx=4),
+                intent(110000.0, 90000.0, trader="0x2222222222222222222222222222222222222222")):
+        built["_reply"] = bad
+        n = len(signed)
+        with pytest.raises(V.VerantaError):
+            asyncio.run(t._update_tpsl(p, {"index": 3}, 110000.0, 90000.0))
+        assert len(signed) == n

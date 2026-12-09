@@ -10,6 +10,11 @@ while our server is down (deploys, crashes). Per venue (docs checked 2026-12-09)
                (refresh() re-places them before that)
   aster        STOP_MARKET / TAKE_PROFIT_MARKET with closePosition=true and
                workingType=MARK_PRICE: close whatever position is open
+  pacifica     position TP/SL (POST /positions/tpsl): no amount = full
+               position, market on trigger, trigger_price_type=mark_price
+  veranta      TP/SL fields on each on-chain trade (Avantis design), set with a
+               signed UpdateTpSlReq that Veranta's operator executes gaslessly;
+               a new trade slot (adding to a position) gets them re-applied
 
 No venue promises to cancel a leftover TP/SL when the position closes some
 other way, and a stale stop could close a NEW position on that market. So the
@@ -26,7 +31,9 @@ import time
 
 from .db import db
 
-NATIVE = {"hyperliquid", "lighter", "aster"}
+NATIVE = {"hyperliquid", "lighter", "aster", "pacifica", "veranta"}
+# TP/SL tied to a fixed size or to individual trades: re-applied when the position grows
+REAPPLY_ON_ADD = {"lighter", "veranta"}
 REFRESH_AFTER_S = 21 * 86400          # Lighter trigger orders expire after 28 days
 
 db.x("""CREATE TABLE IF NOT EXISTS tpsl (

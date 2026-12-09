@@ -280,8 +280,8 @@ class JobRunner:
                "fee": fill.fee + fill.builder_fee, "notional": fill.size * fill.avg_px}
         tp, sl = p.get("tp"), p.get("sl")
         old = tpsl.get(user["id"], venue, p["asset"]) if had_position else None
-        if not (tp or sl) and old and venue == "lighter":
-            tp, sl = old["tp"], old["sl"]       # Lighter TP/SL has a fixed size: resize it
+        if not (tp or sl) and old and venue in tpsl.REAPPLY_ON_ADD:
+            tp, sl = old["tp"], old["sl"]       # fixed-size / per-trade TP/SL: cover the new size
         if tp or sl:
             s_t = j.step("tpsl" + tag, "Setting take profit / stop loss")
             j.start(s_t)
@@ -331,7 +331,8 @@ class JobRunner:
         if settings.live:
             t = self.acc.driver(venue).trader(user)
             row = tpsl.get(user["id"], venue, asset)
-            await t.clear_tpsl(asset, row["refs"] if row else None)
+            if venue != "veranta":              # Veranta's update overwrites in place
+                await t.clear_tpsl(asset, row["refs"] if row else None)
             tpsl.drop(user["id"], venue, asset)
             refs = await t.set_tpsl(asset, side == "long", abs(pos.size), tp, sl)
         tpsl.save(user["id"], venue, asset, side, tp, sl, refs)

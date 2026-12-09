@@ -272,6 +272,37 @@ class PacificaTrader:
     async def withdraw(self, amount: float) -> None:
         await self.ex.withdraw("USDC", amount, self.owner)
 
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """Position TP/SL (POST /positions/tpsl): no amount = the full position,
+        no limit price = market when triggered, on the mark price. `side` is the
+        CLOSING side (Pacifica's SDK example: a BTC long sends "ask").
+        Signed with the agent key via ccxt's own signer, built by hand because
+        ccxt can't put trigger_price_type in the signed payload."""
+        vm = self.hub.market(asset, "pacifica")
+        await self.ex.initialize_client()
+        payload: dict = {"symbol": self.ex.market(vm.symbol)["id"], "side": "ask" if long else "bid"}
+        for key, px in (("take_profit", tp), ("stop_loss", sl)):
+            if px:
+                payload[key] = {"stop_price": self.ex.price_to_precision(vm.symbol, px),
+                                "trigger_price_type": "mark_price"}
+        res = await self.ex.privatePostPositionsTpsl(
+            self.ex.post_action_request("set_position_tpsl", payload, {}))
+        if not (isinstance(res, dict) and res.get("success")):
+            raise RuntimeError(f"Pacifica TP/SL: {res}")
+        return {}
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """Cancel every stop / take-profit order on this market (ours or leftovers)."""
+        vm = self.hub.market(asset, "pacifica")
+        sym = self.ex.market(vm.symbol)["id"]
+        d = await api_get("orders", self.owner)
+        for o in d.get("data") or []:
+            kind = str(o.get("order_type") or "")
+            if o.get("symbol") == sym and ("stop" in kind or "take_profit" in kind or o.get("stop_price")):
+                await self.ex.cancel_order(str(o["order_id"]), vm.symbol, {"stop": True})
+
 
 class PacificaDriver(VenueDriver):
     id = "pacifica"

@@ -163,6 +163,55 @@ class VerantaTrader:
         return Fill(True, done, avg, fees, 0.0, ref=",".join(refs), raw={"usdc_back": sent})
 
 
+    # ---- TP/SL (see app/tpsl.py) ------------------------------------------
+    async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
+                       sl: float | None) -> dict:
+        """TP/SL live on each on-chain trade (Avantis design), executed by
+        Veranta's keepers. One signed UpdateTpSlReq per open trade slot of this
+        pair, submitted gaslessly through Veranta's operator."""
+        vm = self.hub.market(asset, "veranta")
+        await self.src._pairs()
+        p = self.src.by_index[int(vm.native)]
+        async with self._lock:
+            ts = [t for t in await self.trades(int(p["index"])) if not t["closing"]]
+            if not ts:
+                raise RuntimeError("no Veranta position to attach TP/SL to")
+            for t in ts:
+                await self._update_tpsl(p, t, tp or 0.0, sl or 0.0)
+        return {"trades": [t["index"] for t in ts]}
+
+    async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
+        """SL 0 removes it; TP 0 resets it to the pair's max-gain cap (a Veranta
+        trade always has a TP). Closed trades take theirs with them."""
+        vm = self.hub.market(asset, "veranta")
+        await self.src._pairs()
+        p = self.src.by_index[int(vm.native)]
+        async with self._lock:
+            for t in [t for t in await self.trades(int(p["index"])) if not t["closing"]]:
+                await self._update_tpsl(p, t, 0.0, 0.0)
+
+    async def _update_tpsl(self, p: dict, t: dict, tp: float, sl: float) -> None:
+        intent = await V.txb(self.http, "/v2/intents/tpsl-update", trader=self.owner,
+                             pairIndex=p["index"], tradeIndex=t["index"],
+                             takeProfit=f"{tp:.10g}", stopLoss=f"{sl:.10g}")
+        V.check_domain(intent)
+        m = intent["message"]
+        same = lambda raw, want: abs(int(raw) - round(want * V.P10)) <= max(1, round(want * V.P10 * 1e-9))
+        if (intent.get("primaryType") != "UpdateTpSlReq"
+                or str(m["trader"]).lower() != self.owner.lower()
+                or int(m["_pairIndex"]) != int(p["index"]) or int(m["_index"]) != t["index"]
+                or not same(m["_newSl"], sl)
+                or (tp and not same(m["_newTp"], tp))):      # tp 0 -> Veranta fills in its cap
+            raise V.VerantaError("Veranta built a different TP/SL than asked; not signing")
+        kind = "tp" if tp else "sl"
+        r = await self.http.put(
+            f"{settings.veranta_api}/price-triggers/global-{kind}-{self.owner}-{p['index']}-{t['index']}",
+            json={"userIntent": intent["encodedIntent"], "signedMessage": self.key.sign(intent)},
+            headers=V.UA)
+        if r.status_code >= 400:
+            raise V.VerantaError(f"Veranta refused the TP/SL: {r.text[:200]}")
+
+
 class VerantaDriver(VenueDriver):
     id = "veranta"
 
