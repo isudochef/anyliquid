@@ -223,6 +223,16 @@ class AsterTrader:
         except ccxt.BaseError as e:
             return Fill(False, error=f"{type(e).__name__}: {e}")
 
+    async def fills_since(self, asset: str, since: float) -> list[dict]:
+        """Fills on this market since `since` (unix s), for closes made outside the
+        app (TP/SL, liquidation): [{side buy|sell, size, px, fee, ref, t}]."""
+        vm = self.hub.market(asset, "aster")
+        sid = self.ex.market(vm.symbol)["id"]
+        rows = await self.v3("v3/userTrades", params={"symbol": sid, "startTime": int(since * 1000)})
+        return [{"side": str(t["side"]).lower(), "size": float(t["qty"]), "px": float(t["price"]),
+                 "fee": float(t.get("commission") or 0), "ref": str(t["orderId"]), "t": t["time"] / 1000}
+                for t in rows]
+
     # ---- TP/SL (see app/tpsl.py) ------------------------------------------
     async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
                        sl: float | None) -> dict:

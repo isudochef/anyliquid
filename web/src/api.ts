@@ -101,7 +101,8 @@ export type Order = { id: number; venue: string; asset: string; side: string; si
   status: string; error: string | null; created_at: number; realized_pnl?: number | null; leverage?: number | null };
 export type ClosedPosition = { venue: string; asset: string; side: "long" | "short"; size: number;
   entry: number; exit: number; pnl: number; gross_pnl: number; fees: number; entry_value: number;
-  opened_at: number; closed_at: number; fills: number; leverage: number | null };
+  opened_at: number; closed_at: number; fills: number; leverage: number | null;
+  how?: "app" | "tp" | "sl" | "liq" | "venue"; estimated?: boolean };
 export type OpenLot = { venue: string; asset: string; side: "long" | "short"; entry: number; size: number;
   opened_at: number; fees: number; leverage: number | null };
 export type History = { closed: ClosedPosition[]; open: OpenLot[]; trades: Order[] };

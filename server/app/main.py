@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, candles, cash, gasless, history, logos, maintenance, rails, refill, router, tpsl
+from . import auth, candles, cash, gasless, history, logos, maintenance, outside, rails, refill, router, tpsl
 from .accounts import Accounts
 from .config import settings
 from .db import db
@@ -44,9 +44,11 @@ async def lifespan(_app):
     gas_oracle = asyncio.create_task(gasless.run_gas_oracle()) if gasless.enabled() else None
     refiller = asyncio.create_task(refill.run()) if refill.enabled() else None
     tpsl_refresh = asyncio.create_task(_refresh_tpsl()) if settings.live else None
+    outside_loop = asyncio.create_task(_outside_loop()) if settings.live else None
     yield
-    if tpsl_refresh:
-        tpsl_refresh.cancel()
+    for t in (tpsl_refresh, outside_loop):
+        if t:
+            t.cancel()
     if gas_oracle:
         gas_oracle.cancel()
     if refiller:
@@ -64,6 +66,26 @@ async def _refresh_tpsl():
                 await runner.refresh_tpsl()
             except Exception as e:
                 logging.getLogger("tpsl").warning("refresh failed: %s", e)
+
+
+def _busy_users() -> set[int]:
+    return {j.user["id"] for j in runner.jobs.values() if j.status in ("running", "action_required")}
+
+
+async def _sync_outside(user: dict, states: dict | None = None) -> None:
+    try:
+        await outside.sync(acc, _busy_users(), user, states)
+    except Exception as e:
+        logging.getLogger("outside").warning("sync user %s: %s", user["id"], e)
+
+
+async def _outside_loop():
+    """Every 2 min: record TP/SL that fired on the exchange for users who have
+    some set, even if they don't open the app (outside.py)."""
+    while True:
+        await asyncio.sleep(120)
+        for r in db.q("SELECT DISTINCT u.* FROM users u JOIN tpsl t ON t.user_id = u.id"):
+            await _sync_outside(dict(r))
 
 
 app = FastAPI(title="Perps Aggregator", lifespan=lifespan)
@@ -369,6 +391,8 @@ async def portfolio(user=Depends(auth.current_user)):
     cash_bal = await acc.cash(user)
     transit = cash.in_transit(user["id"])
     venue_equity = sum(s.equity for s in states.values())
+    # closes made on the exchange (TP/SL, liquidation) -> history, in the background
+    asyncio.create_task(_sync_outside(user, states))
     levels = tpsl.for_user(user["id"])
     positions = [{**p.to_dict(), "tpsl": tpsl.as_view(levels.get((p.venue, p.asset)))}
                  for s in states.values() for p in s.positions]

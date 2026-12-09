@@ -29,6 +29,12 @@ export function PositionRow({ p, onOpen }: { p: Position; onOpen: () => void }) 
   );
 }
 
+/** How a position closed, when it wasn't the app's own close. */
+export const HOW: Record<string, string> = { tp: "Take profit", sl: "Stop loss", liq: "Liquidated",
+  venue: "Closed on exchange" };
+const howText = (c: ClosedPosition) => c.how && HOW[c.how]
+  ? `${HOW[c.how]}${c.estimated ? " · est." : ""}` : null;
+
 /** Closed position row: asset and when it closed, result on the right. */
 export function ClosedRow({ c, onOpen }: { c: ClosedPosition; onOpen: () => void }) {
   return (
@@ -36,7 +42,7 @@ export function ClosedRow({ c, onOpen }: { c: ClosedPosition; onOpen: () => void
       <AssetAvatar asset={c.asset} venues={[c.venue]} size={52} />
       <div className="mrow-main">
         <b>{c.asset} <span className={`side-chip ${c.side}`}>{lev(c)}{c.side === "long" ? "Long" : "Short"}</span></b>
-        <span className="muted">{when(c.closed_at)}</span></div>
+        <span className="muted">{when(c.closed_at)}{howText(c) && <> · <span className={`how ${c.how}`}>{howText(c)}</span></>}</span></div>
       <div className="mrow-right"><b className={c.pnl >= 0 ? "up" : "down"}>{signedUsd(c.pnl)}</b>
         <Pct v={c.entry_value ? c.pnl / c.entry_value * 100 : null} /></div>
     </button>
@@ -126,7 +132,7 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
               <div className="ps-row">
                 <div><b className="ps-big">{usd(p ? p.notional : c!.entry_value)}</b>
                   <span className="muted">{p ? <>Margin {usd(p.margin)}{p.margin_mode && ` · ${p.margin_mode === "isolated" ? "Isolated" : "Cross"}`}</>
-                    : <>Held {held(c!.closed_at - c!.opened_at)} · closed {when(c!.closed_at)}</>}</span></div>
+                    : <>Held {held(c!.closed_at - c!.opened_at)} · {howText(c!) ? <span className={`how ${c!.how}`}>{howText(c!)}</span> : "closed"} {when(c!.closed_at)}</>}</span></div>
                 <div className="r"><b className={`ps-big ${(p ? p.upnl : c!.pnl) >= 0 ? "up" : "down"}`}>{signedUsd(p ? p.upnl : c!.pnl)}</b>
                   <Pct v={p ? p.roe : c!.entry_value ? c!.pnl / c!.entry_value * 100 : null} /></div>
               </div>

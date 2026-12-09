@@ -272,6 +272,25 @@ class PacificaTrader:
     async def withdraw(self, amount: float) -> None:
         await self.ex.withdraw("USDC", amount, self.owner)
 
+    async def fills_since(self, asset: str, since: float) -> list[dict]:
+        """Fills on this market since `since` (unix s), for closes made outside the
+        app (TP/SL, liquidation): [{side buy|sell, size, px, fee, ref, t}]."""
+        vm = self.hub.market(asset, "pacifica")
+        sym = self.ex.market(vm.symbol)["id"]
+        d = await api_get("trades/history", self.owner)
+        out = []
+        for t in d.get("data") or []:
+            ts = float(t.get("created_at") or 0) / 1000
+            if t.get("symbol") != sym or ts < since:
+                continue
+            s = str(t.get("side") or "").lower()       # bid/ask, or open_long / close_short ...
+            side = "buy" if s in ("bid", "buy", "open_long", "close_short") else \
+                   "sell" if s in ("ask", "sell", "close_long", "open_short") else None
+            if side:
+                out.append({"side": side, "size": float(t["amount"]), "px": float(t["price"]),
+                            "fee": float(t.get("fee") or 0), "ref": str(t.get("order_id")), "t": ts})
+        return out
+
     # ---- TP/SL (see app/tpsl.py) ------------------------------------------
     async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
                        sl: float | None) -> dict:

@@ -951,3 +951,64 @@ def test_veranta_tpsl_checks_intent_before_signing(monkeypatch):
         with pytest.raises(V.VerantaError):
             asyncio.run(t._update_tpsl(p, {"index": 3}, 110000.0, 90000.0))
         assert len(signed) == n
+
+
+def test_outside_close_recorded_after_confirmation(monkeypatch):
+    """A TP that fired on the exchange: seen twice -> real fill recorded, labelled tp."""
+    from types import SimpleNamespace as NS
+    from app import history, outside, tpsl
+    from app.config import settings
+    from app.db import db
+    monkeypatch.setattr(type(settings), "live", property(lambda s: True), raising=False)
+    uid = 777
+    db.x("INSERT INTO orders(user_id, job_id, venue, asset, side, size, notional, avg_px, fee, builder_fee, "
+         "reduce_only, status, venue_ref, error, created_at, leverage) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+         (uid, "j1", "hyperliquid", "SOL", "buy", 2.0, 200.0, 100.0, 0.1, 0, 0, "filled", "o1", None, 1000.0, 5))
+    tpsl.save(uid, "hyperliquid", "SOL", "long", 110.0, 90.0, {})
+
+    class Trader:
+        async def fills_since(self, asset, since):
+            return [{"side": "buy", "size": 2, "px": 100, "fee": 0.1, "ref": "o1", "t": 1000},   # our own open
+                    {"side": "sell", "size": 2, "px": 110.2, "fee": 0.09, "ref": "tp9", "t": 2000}]
+
+    acc = NS(hub=NS(market=lambda a, v: NS(qty_step=0.01), mark=lambda a, v: 111.0),
+             driver=lambda v: NS(trader=lambda u: Trader()))
+    states = {"hyperliquid": NS(error=None, exists=True, positions=[])}   # the exchange has no SOL anymore
+    clock = [5000.0]
+    monkeypatch.setattr(outside.time, "time", lambda: clock[0])
+    user = {"id": uid}
+    assert asyncio.run(outside.sync(acc, set(), user, states)) == 0        # first sighting: wait
+    clock[0] += 40
+    assert asyncio.run(outside.sync(acc, {uid}, user, states)) == 0        # a job running: skip
+    clock[0] += 40
+    assert asyncio.run(outside.sync(acc, set(), user, states)) == 0        # needs a fresh sighting after the skip
+    clock[0] += 40
+    assert asyncio.run(outside.sync(acc, set(), user, states)) == 1
+    closed, _, lots = history.build(db.q("SELECT * FROM orders WHERE user_id=?", (uid,)))
+    assert not lots and closed[-1]["how"] == "tp" and closed[-1]["exit"] == pytest.approx(110.2)
+    assert not closed[-1]["estimated"] and tpsl.get(uid, "hyperliquid", "SOL") is None
+    clock[0] += 40
+    assert asyncio.run(outside.sync(acc, set(), user, states)) == 0        # nothing left to record
+
+
+def test_outside_close_estimate_when_no_fills(monkeypatch):
+    from types import SimpleNamespace as NS
+    from app import history, outside, tpsl
+    from app.config import settings
+    from app.db import db
+    monkeypatch.setattr(type(settings), "live", property(lambda s: True), raising=False)
+    uid = 778
+    db.x("INSERT INTO orders(user_id, job_id, venue, asset, side, size, notional, avg_px, fee, builder_fee, "
+         "reduce_only, status, venue_ref, error, created_at, leverage) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+         (uid, "j2", "lighter", "ETH", "sell", 1.0, 3000.0, 3000.0, 0, 0, 0, "filled", "o2", None, 1000.0, 10))
+    tpsl.save(uid, "lighter", "ETH", "short", 2700.0, 3150.0, {})
+    acc = NS(hub=NS(market=lambda a, v: NS(qty_step=0.001), mark=lambda a, v: 3160.0),
+             driver=lambda v: NS(trader=lambda u: NS()))                    # no fills reader
+    states = {"lighter": NS(error=None, exists=True, positions=[])}
+    clock = [9000.0]
+    monkeypatch.setattr(outside.time, "time", lambda: clock[0])
+    asyncio.run(outside.sync(acc, set(), {"id": uid}, states))
+    clock[0] += 40
+    assert asyncio.run(outside.sync(acc, set(), {"id": uid}, states)) == 1
+    c = history.build(db.q("SELECT * FROM orders WHERE user_id=?", (uid,)))[0][-1]
+    assert c["how"] == "sl" and c["estimated"] and c["exit"] == 3150.0       # nearest level to the price

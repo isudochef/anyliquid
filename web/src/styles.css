@@ -762,3 +762,7 @@ body:has(.sheet-backdrop) { overflow: hidden; }          /* the page doesn't scr
 .tpsl-line { align-items: center; }
 .job-tpsl { display: block; margin-top: 6px; font-weight: 600; }
 .job-tpsl.warn { color: var(--warn); font-weight: 500; }
+
+/* how a position closed (history) */
+.how { font-weight: 600; color: var(--ink-2); }
+.how.tp { color: var(--up); } .how.sl, .how.liq { color: var(--down); }

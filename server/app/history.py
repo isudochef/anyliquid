@@ -6,12 +6,19 @@ or all of it and realize (exit - entry) x size. A position that reaches zero
 becomes one closed-position row (a flip closes it and opens the remainder).
 Fees are what the venue charged plus our app fee, split pro rata on a flip.
 
-Only what went through the app is known: a position opened elsewhere, or a
-liquidation, has no fills here, so a close without a known open realizes
-nothing. Funding is not in the orders table and is not included.
+Closes the app didn't place (TP/SL firing on the exchange, liquidations,
+closing on the exchange's site) are added to the orders table by outside.py.
+A position opened elsewhere has no fills here, so a close without a known open
+realizes nothing. Funding is not in the orders table and is not included.
 """
 
 EPS = 1e-9
+
+
+def _how(o: dict) -> str:
+    """What closed it: app | tp | sl | liq | venue (outside.py / paper TP/SL)."""
+    j = str(o.get("job_id") or "")
+    return j.split(":", 1)[1] if j.startswith(("outside:", "tpsl:")) else "app"
 
 
 def _new(o: dict, side: str) -> dict:
@@ -63,7 +70,8 @@ def build(orders: list[dict]) -> tuple[list[dict], dict[int, float], list[dict]]
                            "pnl": p["pnl"] - p["fees"], "gross_pnl": p["pnl"], "fees": p["fees"],
                            "entry_value": p["max_size"] * p["entry"],
                            "opened_at": p["opened_at"], "closed_at": o["created_at"],
-                           "fills": p["fills"], "leverage": p["leverage"] or o.get("leverage")})
+                           "fills": p["fills"], "leverage": p["leverage"] or o.get("leverage"),
+                           "how": _how(o), "estimated": o.get("venue_ref") == "estimate"})
             book[key] = None
             rest = abs(q) - close
             if rest > tol and not o.get("reduce_only"):     # flip: remainder opens the other side

@@ -272,6 +272,15 @@ class HyperliquidTrader:
         except (ccxt.BaseError, RuntimeError, httpx.HTTPError) as e:
             return Fill(False, error=f"{type(e).__name__}: {e}")
 
+    async def fills_since(self, asset: str, since: float) -> list[dict]:
+        """Fills on this market since `since` (unix s), for closes made outside the
+        app (TP/SL, liquidation): [{side buy|sell, size, px, fee, ref, t}]."""
+        vm = self.hub.market(asset, "hyperliquid")
+        rows = await self.ex.fetch_my_trades(vm.symbol, int(since * 1000))
+        return [{"side": t["side"], "size": float(t["amount"]), "px": float(t["price"]),
+                 "fee": float((t.get("fee") or {}).get("cost") or 0), "ref": str(t.get("order") or t.get("id")),
+                 "t": t["timestamp"] / 1000} for t in rows]
+
     # ---- TP/SL (see app/tpsl.py) ------------------------------------------
     async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
                        sl: float | None) -> dict:
