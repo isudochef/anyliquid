@@ -142,8 +142,8 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
                 {p ? <div><em>Liq. price</em><b>{p.liq_price ? px(p.liq_price) : "None"}</b></div>
                   : <div><em>Exit</em><b>{px(c!.exit)}</b></div>}
                 {p && tpslOk && <>
-                  <Level label="Take profit" v={p.tpsl?.tp} entry={p.entry} kind="tp" />
-                  <Level label="Stop loss" v={p.tpsl?.sl} entry={p.entry} kind="sl" />
+                  <Level label="Take profit" v={p.tpsl?.tp} p={p} kind="tp" />
+                  <Level label="Stop loss" v={p.tpsl?.sl} p={p} kind="sl" />
                 </>}
                 <div><em>Size</em><b>{qty(Math.abs(p ? p.size : c!.size))} <span className="unit">{asset}</span></b></div>
                 <div><em>Exchange</em><b className="name">{vname}</b></div>
@@ -191,13 +191,18 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
 const qty = (n: number) => n.toLocaleString("en-US", {
   maximumFractionDigits: n >= 1000 ? 0 : n >= 1 ? 4 : 6, maximumSignificantDigits: n >= 1000 ? undefined : 6 });
 
-/** One TP or SL cell: the price in its colour and how far it is from entry. */
-function Level({ label, v, entry, kind }: { label: string; v?: number | null; entry: number; kind: "tp" | "sl" }) {
-  const pct = v ? (v / entry - 1) * 100 : null;
+/** One TP or SL cell: the price in its colour, and what the position makes or
+ *  loses if it fires, the way Binance / Bybit show it: ROI (PnL / margin) and $. */
+function Level({ label, v, p, kind }: { label: string; v?: number | null; p: Position; kind: "tp" | "sl" }) {
+  const dir = p.side === "long" ? 1 : -1;
+  const roe = v ? (v / p.entry - 1) * dir * (p.leverage || 1) * 100 : null;
+  const usdAt = v ? (v - p.entry) * Math.abs(p.size) * dir : null;
+  const sign = (x: number) => (x >= 0 ? "+" : "−");
   return (
     <div className={`lvl ${kind}`}><em>{label}</em>
       <b className={v ? "" : "unset"}>{v ? px(v) : "Not set"}</b>
-      {pct != null && <small>{pct >= 0 ? "+" : "−"}{Math.abs(pct).toFixed(pct && Math.abs(pct) < 1 ? 2 : 1)}% from entry</small>}
+      {roe != null && usdAt != null &&
+        <small>{sign(roe)}{Math.abs(roe).toFixed(Math.abs(roe) < 10 ? 1 : 0)}% ROI · {sign(usdAt)}{usd(Math.abs(usdAt))}</small>}
     </div>);
 }
 
