@@ -736,3 +736,16 @@ def test_trade_retries_once_when_order_too_small(monkeypatch):
     with pytest.raises(jobs.JobFailed):
         asyncio.run(runner._trade(jobs.Job({"id": 1}, "trade", {"asset": "SOL", "side": "buy", "margin": 1, "leverage": 10})))
     assert len(calls) == 1
+
+
+def test_pause_refuses_new_jobs():
+    from app import jobs, maintenance
+    runner = jobs.JobRunner(acc=None)
+    maintenance.pause()
+    try:
+        assert maintenance.paused() and maintenance.remaining_s() > 800
+        with pytest.raises(jobs.Paused):
+            runner.submit({"id": 1}, "trade", {"asset": "BTC"})
+    finally:
+        maintenance.resume()
+    assert not maintenance.paused()

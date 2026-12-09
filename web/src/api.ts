@@ -40,7 +40,8 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
     token = null; saveSession(null);
     dispatchEvent(new Event("session-expired"));
   }
-  if (!r.ok) throw new Error(data.detail ? String(data.detail) : `HTTP ${r.status}`);
+  if (!r.ok) throw new Error(data.detail ? String(data.detail)
+    : [502, 503, 504].includes(r.status) ? "Anyliquid is updating. Try again in a minute." : `HTTP ${r.status}`);
   return data as T;
 }
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hmac
 import json
 import logging
 import re
@@ -10,16 +11,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, candles, cash, gasless, history, logos, rails, refill, router
+from . import auth, candles, cash, gasless, history, logos, maintenance, rails, refill, router
 from .accounts import Accounts
 from .config import settings
 from .db import db
-from .jobs import JobRunner
+from .jobs import JobRunner, Paused
 from .venues.live_feed import LiveFeed
 from .venues.market_data import MarketHub
 from .venues.registry import VENUES, open_to
@@ -124,7 +125,8 @@ def config():
             "paper_time_scale": settings.paper_time_scale,
             "gasless": gasless.enabled(),
             "hip3_live": settings.hip3_live or not settings.live,
-            "max_trade_usd": settings.max_trade_usd if settings.live and settings.max_trade_usd > 0 else None}
+            "max_trade_usd": settings.max_trade_usd if settings.live and settings.max_trade_usd > 0 else None,
+            "paused": maintenance.paused()}
 
 
 @app.post("/api/auth/nonce")
@@ -426,6 +428,27 @@ async def quote_warm(req: WarmReq, user=Depends(auth.current_user)):
     if t is None or t.done():
         _warming[user["id"]] = asyncio.create_task(router.warm(acc, user, req.asset))
     return {"ok": True}
+
+
+@app.exception_handler(Paused)
+async def _paused(_req: Request, e: Paused):
+    return JSONResponse({"detail": str(e)}, status_code=503, headers={"Retry-After": "60"})
+
+
+@app.post("/api/admin/pause")
+async def admin_pause(request: Request, on: bool = True):
+    """Deploy drain: only from inside the container (railway ssh) with SERVER_SECRET."""
+    # uvicorn trusts X-Forwarded-For (--forwarded-allow-ips='*'), so client.host can be
+    # faked from outside; anything through Railway's proxy carries that header
+    host = request.client.host if request.client else ""
+    if "x-forwarded-for" in request.headers or host not in ("127.0.0.1", "::1") or not hmac.compare_digest(
+            request.headers.get("x-admin-secret", ""), settings.server_secret):
+        raise HTTPException(404)
+    maintenance.pause() if on else maintenance.resume()
+    running = [{"id": j.id, "kind": j.kind, "status": j.status} for j in runner.jobs.values()
+               if j.status in ("running", "action_required")]
+    return {"paused": maintenance.paused(), "lapses_in_s": maintenance.remaining_s(),
+            "running": running, "refill_busy": maintenance.refill_busy}
 
 
 @app.post("/api/trade")

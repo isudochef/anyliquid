@@ -30,7 +30,7 @@ import traceback
 from eth_account import Account
 from eth_account.messages import encode_defunct
 
-from . import cash, history, minimums, rails, router
+from . import cash, history, maintenance, minimums, rails, router
 from .accounts import Accounts
 from .auth import encrypt, new_agent_key
 from .config import settings
@@ -40,6 +40,10 @@ from .venues.registry import VENUES
 
 log = logging.getLogger("jobs")
 ACTION_TIMEOUT_S = 600
+
+
+class Paused(Exception):
+    """New jobs refused while a deploy is pending (maintenance.py)."""
 
 
 class JobFailed(Exception):
@@ -149,6 +153,8 @@ class JobRunner:
         return d
 
     def submit(self, user: dict, kind: str, params: dict) -> Job:
+        if maintenance.paused():
+            raise Paused(maintenance.MESSAGE)
         j = Job(user, kind, params)
         self.jobs[j.id] = j
         j.save()

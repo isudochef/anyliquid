@@ -18,11 +18,12 @@ USDC that step 1 converts).
 
 import asyncio
 import logging
+
 import time
 
 import httpx
 
-from . import cash, gasless, rails
+from . import cash, gasless, maintenance, rails
 from .config import ARB_USDC, ARBITRUM_CHAIN_ID, settings
 from .evm_chain import BASE, BSC, KATANA, MONAD, ROBINHOOD
 
@@ -162,10 +163,14 @@ async def tick() -> dict:
 
 async def run() -> None:
     while True:
-        try:
-            await tick()
-        except Exception as e:                       # never let the loop die
-            log.warning("refill tick failed: %s", e)
+        if not maintenance.paused():                 # no new transfers while a deploy waits
+            maintenance.refill_busy = True
+            try:
+                await tick()
+            except Exception as e:                   # never let the loop die
+                log.warning("refill tick failed: %s", e)
+            finally:
+                maintenance.refill_busy = False
         await asyncio.sleep(REFILL_EVERY_S)
 
 
