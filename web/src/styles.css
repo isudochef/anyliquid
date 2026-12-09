@@ -766,3 +766,16 @@ body:has(.sheet-backdrop) { overflow: hidden; }          /* the page doesn't scr
 /* how a position closed (history) */
 .how { font-weight: 600; color: var(--ink-2); }
 .how.tp { color: var(--up); } .how.sl, .how.liq { color: var(--down); }
+
+/* position details: one grid, label over value, everything on the same lines */
+.ps-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 18px; width: 100%; }
+.ps-grid > div { display: grid; gap: 3px; min-width: 0; align-content: start; }
+.ps-grid em { font-style: normal; color: var(--muted); font-size: 15px; font-weight: 500; }
+.ps-grid b { font-family: var(--mono); font-weight: 600; font-size: 17px; letter-spacing: -.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-grid small { color: var(--muted); font-size: 13px; }
+.ps-grid .lvl.tp b { color: var(--up); } .ps-grid .lvl.sl b { color: var(--down); }
+.ps-grid .lvl b.unset { color: var(--dim); font-family: inherit; font-weight: 500; }
+.ps-actions button { font-size: 17px; gap: 8px; }
+.ps-grid b.name { font-family: inherit; font-weight: 600; }
+.ps-grid b .unit { font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 14px; font-weight: 600; color: var(--ink-2); letter-spacing: 0; }

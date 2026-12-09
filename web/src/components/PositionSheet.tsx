@@ -8,7 +8,7 @@ import { Change, type Tradable } from "./Home";
 import { AssetAvatar, Ic } from "./Icons";
 import { PriceChart, rangeFor, type ChartMark } from "./PriceChart";
 import { Spinner, useSheet, useToast } from "./ui";
-import { levelsText, TpslSheet, type Levels } from "./Tpsl";
+import { TpslSheet, type Levels } from "./Tpsl";
 
 const Pct = ({ v }: { v: number | null | undefined }) => v == null ? null
   : <span className={`chg ${v >= 0 ? "up" : "down"}`}><i>{v >= 0 ? "▲" : "▼"}</i>{Math.abs(v).toFixed(2)}%</span>;
@@ -137,24 +137,21 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
                   <Pct v={p ? p.roe : c!.entry_value ? c!.pnl / c!.entry_value * 100 : null} /></div>
               </div>
               <div className="ps-split" />
-              <div className="ps-row small">
-                <span><em>Avg. entry</em> {px(entry)}</span>
-                {p ? <span><em>Liq. price</em> {p.liq_price ? px(p.liq_price) : "None"}</span>
-                  : <span><em>Exit</em> {px(c!.exit)}</span>}
-              </div>
-              {p && <div className="ps-row small tpsl-line">
-                <span><em>TP / SL</em> {levelsText(p.tpsl) ?? "None"}</span>
-                {tpslOk ? <button className="link-btn" disabled={busy} onClick={() => setTpslOpen(true)}>
-                  {p.tpsl ? "Edit" : "Add"}</button>
-                  : <span className="muted">Not on {vname} yet</span>}
-              </div>}
-              <div className="ps-row small">
-                <span><em>Size</em> {Math.abs(p ? p.size : c!.size).toLocaleString("en-US", { maximumFractionDigits: 6 })} {asset}</span>
-                <span><em>on</em> {vname}</span>
+              <div className="ps-grid">
+                <div><em>Avg. entry</em><b>{px(entry)}</b></div>
+                {p ? <div><em>Liq. price</em><b>{p.liq_price ? px(p.liq_price) : "None"}</b></div>
+                  : <div><em>Exit</em><b>{px(c!.exit)}</b></div>}
+                {p && tpslOk && <>
+                  <Level label="Take profit" v={p.tpsl?.tp} entry={p.entry} kind="tp" />
+                  <Level label="Stop loss" v={p.tpsl?.sl} entry={p.entry} kind="sl" />
+                </>}
+                <div><em>Size</em><b>{qty(Math.abs(p ? p.size : c!.size))} <span className="unit">{asset}</span></b></div>
+                <div><em>Exchange</em><b className="name">{vname}</b></div>
               </div>
             </div>
             <div className="ps-actions">
               <button onClick={share}><Ic.share size={20} />Share</button>
+              {p && tpslOk && <button disabled={busy} onClick={() => setTpslOpen(true)}><Ic.target size={20} />TP / SL</button>}
               {p && <button className="close" disabled={busy} onClick={() => onClosePos(p)}>{busy ? <Spinner size={18} /> : <Ic.close size={18} />}Close</button>}
             </div>
           </div>
@@ -188,6 +185,20 @@ export function PositionSheet({ target, positions, market, cfg, busy, onDismiss,
           onRemove={() => saveTpsl({ tp: null, sl: null })} /></div>}
     </div>
   );
+}
+
+/** Coin amounts: whole numbers when large, a few significant digits when small. */
+const qty = (n: number) => n.toLocaleString("en-US", {
+  maximumFractionDigits: n >= 1000 ? 0 : n >= 1 ? 4 : 6, maximumSignificantDigits: n >= 1000 ? undefined : 6 });
+
+/** One TP or SL cell: the price in its colour and how far it is from entry. */
+function Level({ label, v, entry, kind }: { label: string; v?: number | null; entry: number; kind: "tp" | "sl" }) {
+  const pct = v ? (v / entry - 1) * 100 : null;
+  return (
+    <div className={`lvl ${kind}`}><em>{label}</em>
+      <b className={v ? "" : "unset"}>{v ? px(v) : "Not set"}</b>
+      {pct != null && <small>{pct >= 0 ? "+" : "−"}{Math.abs(pct).toFixed(pct && Math.abs(pct) < 1 ? 2 : 1)}% from entry</small>}
+    </div>);
 }
 
 const held = (s: number) => s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 172800
