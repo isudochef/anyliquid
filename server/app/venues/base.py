@@ -3,6 +3,14 @@
 from dataclasses import asdict, dataclass, field
 
 
+def epoch_s(x) -> float:
+    """A unix time in s, ms, us or ns -> seconds (RISEx sends ns, Lighter ms)."""
+    t = float(x or 0)
+    while t > 1e11:
+        t /= 1000
+    return t
+
+
 @dataclass
 class Position:
     venue: str

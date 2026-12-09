@@ -29,10 +29,11 @@ import lighter
 from lighter.signer_client import decode_and_free
 
 from ..config import settings
-from .base import AccountState, Fill, Position
+from .base import AccountState, Fill, Position, epoch_s
 
 AGGRESSIVE = 0.01      # market order price bound vs mid (scanner value)
 TPSL_SLIPPAGE = 0.10   # TP/SL market trigger: worst fill vs trigger price
+TAKER_FEE_EST = 0.0    # Lighter's standard accounts trade fee-free
 FILL_POLLS, FILL_POLL_S = 15, 0.6
 
 
@@ -244,6 +245,29 @@ class LighterTrader:
                         raw={"tx_hash": getattr(resp, "tx_hash", None)})
         except Exception as e:
             return Fill(False, error=f"{type(e).__name__}: {e}")
+
+    async def fills_since(self, asset: str, since: float) -> list[dict]:
+        """Fills on this market since `since` (unix s), for closes made outside the
+        app (TP/SL, liquidation): [{side buy|sell, size, px, fee, ref, t}]."""
+        m = self._market(asset)
+        token, err = self.signer.create_auth_token_with_expiry(api_key_index=self.idx)
+        if err:
+            raise RuntimeError(f"auth token: {err}")
+        res = await self.signer.order_api.trades(sort_by="timestamp", limit=100, authorization=token,
+                                                 market_id=m["id"], account_index=self.account_index,
+                                                 sort_dir="desc")
+        out = []
+        for t in res.trades or []:
+            ts = epoch_s(t.timestamp)
+            if ts < since:
+                continue
+            sold = int(t.ask_account_id) == self.account_index
+            if not sold and int(t.bid_account_id) != self.account_index:
+                continue
+            size, px = float(t.size), float(t.price)
+            out.append({"side": "sell" if sold else "buy", "size": size, "px": px,
+                        "fee": size * px * TAKER_FEE_EST, "ref": str(t.ask_id if sold else t.bid_id), "t": ts})
+        return out
 
     # ---- TP/SL (see app/tpsl.py) ------------------------------------------
     async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,

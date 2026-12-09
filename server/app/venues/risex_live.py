@@ -33,7 +33,7 @@ from ..db import db
 from ..evm_chain import RISE
 from .. import rails
 from . import risex_api as R
-from .base import AccountState, Fill, Position
+from .base import AccountState, Fill, Position, epoch_s
 from .driver import DepositFailed, FundCtx, VenueDriver
 
 log = logging.getLogger("risex")
@@ -203,6 +203,22 @@ class RisexTrader:
         return Fill(True, filled, px, fee, 0.0, ref=res.get("order_id"),
                     raw={"res": res, "tx": res.get("tx_hash")})
 
+
+    async def fills_since(self, asset: str, since: float) -> list[dict]:
+        """Fills on this market since `since` (unix s), for closes made outside the
+        app (TP/SL, liquidation): [{side buy|sell, size, px, fee, ref, t}]."""
+        mid = await self._market_id(asset)
+        d = await R.get(self.http, "/v1/trade-history", {"account": self.owner, "limit": 100})
+        out = []
+        for t in d.get("trades") or []:
+            ts = epoch_s(t.get("time"))                          # RISEx: nanoseconds
+            if str(t.get("market_id")) != str(mid) or ts < since:
+                continue
+            s = str(t.get("side") or "").upper()
+            out.append({"side": "buy" if s in ("BUY", "0") else "sell", "size": _f(t.get("size")),
+                        "px": _f(t.get("price")), "fee": _f(t.get("fee")), "ref": str(t.get("order_id")),
+                        "t": ts, "liquidation": bool(t.get("is_liquidation"))})
+        return out
 
     # ---- TP/SL (see app/tpsl.py) ------------------------------------------
     async def _market_id(self, asset: str) -> int:

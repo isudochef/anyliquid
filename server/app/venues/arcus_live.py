@@ -192,6 +192,20 @@ class ArcusTrader:
                     raw={"order": o})
 
 
+    async def fills_since(self, asset: str, since: float) -> list[dict]:
+        """Fills on this market since `since` (unix s), for closes made outside the
+        app (TP/SL, liquidation): [{side buy|sell, size, px, fee, ref, t}]."""
+        vm = self.hub.market(asset, "arcus")
+        d = await A.get(self.http, "/v1/fills", {"address": self.owner, "from": int(since * 1e6)})
+        out = []
+        for f in d.get("fills") or []:
+            if int(f.get("marketId", -1)) != int(vm.native):
+                continue
+            out.append({"side": str(f["side"]).lower(), "size": _f(f["size"]), "px": _f(f["price"]),
+                        "fee": _f(f.get("fee")), "ref": str(f.get("orderId")),
+                        "t": float(f.get("createdAt") or 0) / 1e6})
+        return out
+
     # ---- TP/SL (see app/tpsl.py) ------------------------------------------
     async def set_tpsl(self, asset: str, long: bool, qty: float, tp: float | None,
                        sl: float | None) -> dict:

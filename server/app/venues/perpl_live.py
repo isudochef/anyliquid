@@ -193,6 +193,22 @@ class PerplTrader:
                     raw={"rq": rq, "order": o})
 
 
+    async def fills_since(self, asset: str, since: float) -> list[dict]:
+        """Fills on this market since `since` (unix s), for closes made outside the
+        app (TP/SL, liquidation): [{side buy|sell, size, px, fee, ref, t}]."""
+        vm = self.hub.market(asset, "perpl")
+        m = self.src.by_id[int(vm.native)]
+        d = await P.signed(self.http, self.key, "GET", "/v1/trading/fills?count=100")
+        out = []
+        for f in (d or {}).get("d") or []:
+            t = float((f.get("at") or {}).get("t") or 0) / 1000
+            if f.get("mkt") != m["id"] or t < since or f.get("p") is None:
+                continue
+            side = "buy" if f.get("t") in (P.OPEN_LONG, P.CLOSE_SHORT) else "sell"
+            out.append({"side": side, "size": P.scale_sz(m, f["s"]), "px": P.scale_px(m, f["p"]),
+                        "fee": P.amount(f.get("f")), "ref": str(f.get("oid")), "t": t})
+        return out
+
     # ---- TP/SL (see app/tpsl.py) ------------------------------------------
     async def _post(self, specs: list[dict]) -> list[dict]:
         body = json.dumps({"d": specs}, separators=(",", ":")).encode()

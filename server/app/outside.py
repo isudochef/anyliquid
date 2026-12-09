@@ -7,8 +7,8 @@ compares each open lot in our ledger with the exchange's live position and,
 when the exchange holds less, records the difference as closing fills:
 
   * the exchange's own fills where its driver can read them (fills_since:
-    Hyperliquid, Aster, Pacifica), matched by side, time and an order id we
-    haven't recorded
+    every live venue but Veranta, whose fills are only on-chain), matched by
+    side, time and an order id we haven't recorded
   * otherwise an estimate at the level that most plausibly fired (TP, SL or
     liquidation, nearest to the current price), marked venue_ref='estimate'
 
@@ -135,7 +135,8 @@ async def sync(acc, active_user_ids: set[int], user: dict, states: dict | None =
                 break
             size = min(f["size"], left)
             _record(uid, venue, asset, close_side, size, f["px"], f["fee"] * size / f["size"],
-                    f["ref"], _how(lot, f["px"], row), f["t"], lot.get("leverage"))
+                    f["ref"], "liq" if f.get("liquidation") else _how(lot, f["px"], row),
+                    f["t"], lot.get("leverage"))
             left -= size
             recorded += 1
         if left > tol:

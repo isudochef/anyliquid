@@ -1148,3 +1148,61 @@ def test_perpl_tpsl_trigger_orders(monkeypatch):
 
 async def _ret(v):
     return v
+
+
+def test_fills_readers_normalise(monkeypatch):
+    """Perpl / Arcus / RISEx / Lighter fills -> {side, size, px, fee, ref, t}, this market only."""
+    from types import SimpleNamespace as NS
+    from app.venues import arcus_api as A, arcus_live, lighter_live, perpl_api as P, perpl_live, \
+        risex_api as R, risex_live
+    # Perpl: t 3 CloseLong = a sell; times in ms; other markets ignored
+    m = {"id": 3, "config": {"price_decimals": 1, "size_decimals": 4}}
+    t = perpl_live.PerplTrader.__new__(perpl_live.PerplTrader)
+    t.hub, t.key, t.http = NS(market=lambda a, v: NS(native="3")), None, None
+    monkeypatch.setattr(type(t), "src", property(lambda s: NS(by_id={3: m})))
+
+    async def p_signed(http, key, method, path, body=None):
+        return {"d": [{"mkt": 3, "oid": 7, "t": P.CLOSE_LONG, "p": 31000, "s": 2500, "f": "120000", "at": {"t": 2_000_000}},
+                      {"mkt": 4, "oid": 8, "t": P.OPEN_LONG, "p": 1, "s": 1, "f": "0", "at": {"t": 2_000_000}}]}
+    monkeypatch.setattr(P, "signed", p_signed)
+    f = asyncio.run(t.fills_since("ETH", 1000))
+    assert f == [{"side": "sell", "size": 0.25, "px": 3100.0, "fee": P.amount("120000"), "ref": "7", "t": 2000.0}]
+    # Arcus: createdAt in microseconds, side BUY/SELL
+    a = arcus_live.ArcusTrader.__new__(arcus_live.ArcusTrader)
+    a.hub, a.http, a.owner = NS(market=lambda x, v: NS(native="1")), None, "0xabc"
+
+    async def a_get(http, path, params=None):
+        assert path == "/v1/fills" and params["from"] == 1_000_000_000
+        return {"fills": [{"marketId": 1, "side": "SELL", "size": "0.5", "price": "100.5", "fee": "0.02",
+                           "orderId": "o1", "createdAt": 1_500_000_000},
+                          {"marketId": 2, "side": "BUY", "size": "1", "price": "1", "fee": "0", "orderId": "x", "createdAt": 1}]}
+    monkeypatch.setattr(A, "get", a_get)
+    assert asyncio.run(a.fills_since("BTC", 1000)) == \
+        [{"side": "sell", "size": 0.5, "px": 100.5, "fee": 0.02, "ref": "o1", "t": 1500.0}]
+    # RISEx: is_liquidation carried through
+    r = risex_live.RisexTrader.__new__(risex_live.RisexTrader)
+    r.http, r.owner = None, "0xabc"
+
+    async def mid(asset): return 7
+    r._market_id = mid
+
+    async def r_get(http, path, params=None):
+        return {"trades": [{"market_id": "7", "side": "BUY", "size": "2", "price": "50", "fee": "0.03",
+                            "order_id": "q", "time": 1_800_000_000_000_000_000, "is_liquidation": True}]}
+    monkeypatch.setattr(R, "get", r_get)
+    assert asyncio.run(r.fills_since("SOL", 1_700_000_000)) == [{"side": "buy", "size": 2.0, "px": 50.0, "fee": 0.03,
+                                                         "ref": "q", "t": 1.8e9, "liquidation": True}]
+    # Lighter: our account on the ask side = a sell
+    l = lighter_live.LighterTrader.__new__(lighter_live.LighterTrader)
+    l.account_index, l.idx = 42, 3
+    l._market = lambda asset: {"id": 1}
+
+    class OrderApi:
+        @staticmethod
+        async def trades(**k):
+            assert k["account_index"] == 42 and k["market_id"] == 1
+            return NS(trades=[NS(timestamp=1_800_000_000_000, ask_account_id=42, bid_account_id=9, size="0.1",
+                                 price="3000", ask_id=55, bid_id=56)])
+    l.signer = NS(create_auth_token_with_expiry=lambda api_key_index=0: ("tok", None), order_api=OrderApi)
+    assert asyncio.run(l.fills_since("ETH", 1_700_000_000)) == \
+        [{"side": "sell", "size": 0.1, "px": 3000.0, "fee": 0.0, "ref": "55", "t": 1.8e9}]
