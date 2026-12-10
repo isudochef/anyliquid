@@ -46,7 +46,7 @@ export function LoginScreen({ onEmail, onCode, paper }:
         <Field type="email" inputMode="email" autoComplete="email" autoFocus placeholder="Enter your email"
           lead={<Ic.mail size={20} />} value={email} onChange={e => setEmail(e.target.value)} />
         {err && <div className="form-err">{err}</div>}
-        <Button disabled={!valid || busy}>{busy ? <Spinner size={20} /> : "Continue"}</Button>
+        <Button disabled={!valid || busy}>{busy ? <Spinner size={20} /> : "Explore app"}</Button>
         <p className="login-fine">{paper
           ? "Practice mode: real prices, pretend money."
           : "We'll email you a code. No password, no seed phrase. Your money stays in your own wallet."}</p>
