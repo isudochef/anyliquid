@@ -803,6 +803,23 @@ def test_hyperliquid_tpsl_is_position_level_and_cancels_triggers():
     asyncio.run(t.clear_tpsl("BTC", refs))
     assert sent["cancel"] == (["11", "12", "99"], "BTC/USDC:USDC")       # ours + leftover, never #50
 
+    # what Hyperliquid really answers for a position TP/SL: "waitingForTrigger", no
+    # order id (ccxt: {'status': ...}). That is accepted, not a failure: ids are read back.
+    async def waiting(orders):
+        return [{"id": None, "info": {"status": "waitingForTrigger"}},
+                {"id": None, "info": {"status": "waitingForTrigger"}}]
+    t.ex.create_orders = waiting
+    assert asyncio.run(t.set_tpsl("BTC", True, 0.5, 110.0, 90.0)) == {"oids": ["12", "99"]}
+
+    async def refused(orders):
+        return [{"id": None, "info": {"status": "waitingForTrigger"}},
+                {"id": None, "info": {"error": "Invalid TP/SL price."}}]
+    t.ex.create_orders = refused
+    sent.pop("cancel")
+    with pytest.raises(RuntimeError, match="Invalid TP/SL price"):
+        asyncio.run(t.set_tpsl("BTC", True, 0.5, 110.0, 90.0))
+    assert "cancel" in sent                                              # the accepted half is taken back
+
 
 def test_aster_tpsl_close_position_orders():
     from app.venues.aster_live import AsterTrader

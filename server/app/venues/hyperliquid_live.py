@@ -302,12 +302,31 @@ class HyperliquidTrader:
         for o in orders:
             info = o.get("info")
             err = info.get("error") if isinstance(info, dict) else None
-            (errors.append(str(err)) if err or not o.get("id") else ids.append(str(o["id"])))
+            if err:
+                errors.append(str(err))
+            elif o.get("id"):
+                ids.append(str(o["id"]))
         if errors:
-            if ids:
-                await self.clear_tpsl(asset, {"oids": ids})
-            raise RuntimeError("; ".join(errors) or "TP/SL not accepted")
+            if ids or len(errors) < len(orders):
+                await self.clear_tpsl(asset, {"oids": ids})      # half placed: take it back
+            raise RuntimeError("; ".join(errors))
+        # Hyperliquid answers a position TP/SL with "waitingForTrigger" and no order
+        # id (the order is live). Read the ids back from the open orders.
+        want = bool(tp) + bool(sl)
+        if len(ids) < want:
+            try:
+                ids = [str(o["id"]) for o in await self._triggers(vm.symbol)]
+            except ccxt.BaseError as e:
+                log.warning("hyperliquid TP/SL ids for %s: %s", asset, e)
+            if len(ids) < want:
+                # accepted without an error; clear_tpsl finds them by listing, not by id
+                log.warning("hyperliquid TP/SL for %s: %d of %d ids read back", asset, len(ids), want)
         return {"oids": ids}
+
+    async def _triggers(self, symbol: str) -> list[dict]:
+        """Open reduce-only trigger orders on this market (TP/SL)."""
+        return [o for o in await self.ex.fetch_open_orders(symbol)
+                if o.get("reduceOnly") or o.get("triggerPrice") or o.get("stopPrice")]
 
     async def clear_tpsl(self, asset: str, refs: dict | None = None) -> None:
         """Cancel every reduce-only trigger order on this market, not just ours
@@ -315,9 +334,7 @@ class HyperliquidTrader:
         vm = self.hub.market(asset, "hyperliquid")
         ids = {str(x) for x in (refs or {}).get("oids", [])}
         try:
-            for o in await self.ex.fetch_open_orders(vm.symbol):
-                if o.get("reduceOnly") or o.get("triggerPrice") or o.get("stopPrice"):
-                    ids.add(str(o["id"]))
+            ids |= {str(o["id"]) for o in await self._triggers(vm.symbol)}
         except ccxt.BaseError as e:
             log.warning("hyperliquid open orders for %s: %s", asset, e)
         if ids:
