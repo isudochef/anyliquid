@@ -28,7 +28,8 @@ export function initAnalytics({ paper = false } = {}): void {
   document.head.appendChild(s);
 }
 
-/** One screen, e.g. "/asset/BTC" (the app's hash route) or "/landing/". */
+/** One screen, e.g. "/asset/BTC" (the app's hash route on app.anyliquid.xyz) or
+ *  "/" (the marketing page on www.anyliquid.xyz); page_location tells them apart. */
 export function pageView(path: string, title?: string): void {
   if (!on) return;
   window.dataLayer.push({ event: "page_view", page_path: path,

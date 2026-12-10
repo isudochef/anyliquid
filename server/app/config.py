@@ -47,6 +47,12 @@ class Settings:
     privy_webhook_secret: str = os.environ.get("PRIVY_WEBHOOK_SECRET", "").strip()
     cors_origins: tuple = tuple(
         os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(","))
+    # Domains. The marketing page is served at / on SITE_HOSTS and the app at /
+    # on APP_HOST (main.HostRouting). Any other host (localhost, the Railway
+    # domain) keeps the app at / and the marketing page at /landing/.
+    app_host: str = os.environ.get("APP_HOST", "app.anyliquid.xyz").strip().lower()
+    site_hosts: tuple = tuple(h.strip().lower() for h in os.environ.get(
+        "SITE_HOSTS", "www.anyliquid.xyz,anyliquid.xyz").split(",") if h.strip())
 
     # Revenue. Hyperliquid builder fee in tenths of a bp (50 = 5 bp = 0.05%,
     # Fomo/Infinex level); empty builder address disables it.

@@ -588,3 +588,39 @@ def faucet(req: FaucetReq, user=Depends(auth.current_user)):
 _dist = Path(__file__).resolve().parents[2] / "web" / "dist"
 if _dist.exists():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="web")
+
+
+class HostRouting:
+    """One server, two sites: the marketing page at / on settings.site_hosts
+    (www.anyliquid.xyz), the app at / on settings.app_host (app.anyliquid.xyz).
+    /api and the built files are the same on both. The build keeps the marketing
+    page at /landing/, so on a site host / is rewritten to it; the old addresses
+    redirect. Other hosts (localhost, the Railway domain) are left alone."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.inner(scope, receive, send)
+        hdr = {k: v.decode("latin-1") for k, v in scope["headers"] if k in (b"host", b"x-forwarded-host")}
+        host = (hdr.get(b"x-forwarded-host") or hdr.get(b"host") or "").split(",")[0].strip().split(":")[0].lower()
+        path = scope["path"]
+        landing = path == "/landing" or path.startswith("/landing/")
+        if host in settings.site_hosts:
+            if landing:
+                return await _redirect(send, "/")
+            if path in ("/", "/index.html"):
+                scope = {**scope, "path": "/landing/index.html", "raw_path": b"/landing/index.html"}
+        elif host == settings.app_host and landing and settings.site_hosts:
+            return await _redirect(send, f"https://{settings.site_hosts[0]}/")
+        await self.inner(scope, receive, send)
+
+
+async def _redirect(send, to: str) -> None:
+    await send({"type": "http.response.start", "status": 301,
+                "headers": [(b"location", to.encode()), (b"content-length", b"0")]})
+    await send({"type": "http.response.body", "body": b""})
+
+
+app.add_middleware(HostRouting)

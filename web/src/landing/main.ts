@@ -212,6 +212,14 @@ loadVenues().then(loadMarkets);
 let rz: number | undefined;
 addEventListener("resize", () => { clearTimeout(rz); rz = window.setTimeout(drawMap, 150); });
 
+// ---- the app lives on its own domain --------------------------------------
+// In production this page is www.anyliquid.xyz/ and the app is app.anyliquid.xyz
+// (server: main.HostRouting). Elsewhere (localhost) the app is at / on this host.
+const site = location.hostname.replace(/^www\./, "");
+const APP_URL = site === "anyliquid.xyz" ? `https://app.${site}/` : "/";
+document.querySelectorAll<HTMLAnchorElement>("a.sign-btn").forEach(a => { a.href = APP_URL; });
+if (APP_URL !== "/") document.querySelectorAll<HTMLAnchorElement>("a.brand").forEach(a => { a.href = "/"; });
+
 // ---- analytics -----------------------------------------------------------
 initAnalytics();
 pageView(location.pathname);
