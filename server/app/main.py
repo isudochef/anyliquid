@@ -607,7 +607,9 @@ class HostRouting:
     (www.anyliquid.xyz), the app at / on settings.app_host (app.anyliquid.xyz).
     /api and the built files are the same on both. The build keeps the marketing
     page at /landing/, so on a site host / is rewritten to it; the old addresses
-    redirect. Other hosts (localhost, the Railway domain) are left alone."""
+    redirect. /app/ on a site host is the app too, for old home-screen installs
+    (the marketing page sends them there). Other hosts (localhost, the Railway
+    domain) are left alone."""
 
     def __init__(self, inner):
         self.inner = inner
@@ -622,7 +624,11 @@ class HostRouting:
         if host in settings.site_hosts:
             if landing:
                 return await _redirect(send, "/")
-            if path in ("/", "/index.html"):
+            if path in ("/app", "/app/"):
+                # Home-screen installs made before the app moved to its own domain are tied
+                # to this one and cannot leave it without a browser bar: they get the app here.
+                scope = {**scope, "path": "/index.html", "raw_path": b"/index.html"}
+            elif path in ("/", "/index.html"):
                 scope = {**scope, "path": "/landing/index.html", "raw_path": b"/landing/index.html"}
         elif host == settings.app_host and landing and settings.site_hosts:
             return await _redirect(send, f"https://{settings.site_hosts[0]}/")

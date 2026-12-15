@@ -11,11 +11,15 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600;700&family=Doto:wght@700;900&display=swap" rel="stylesheet" />
     <script>
-      // Old app links (www.anyliquid.xyz/#/asset/BTC) go to the app's own domain.
       (function () {
         var h = location.hostname.replace(/^www\./, "");
-        if (h === "anyliquid.xyz" && location.hash.indexOf("#/") === 0)
-          location.replace("https://app." + h + "/" + location.hash);
+        if (h !== "anyliquid.xyz") return;
+        // Opened from a home-screen icon installed before the app moved to app.anyliquid.xyz:
+        // that install belongs to this domain, so show the app here (/app/) with no browser bar.
+        var installed = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+        if (installed) location.replace("/app/" + location.hash);
+        // Old app links (www.anyliquid.xyz/#/asset/BTC) go to the app's own domain.
+        else if (location.hash.indexOf("#/") === 0) location.replace("https://app." + h + "/" + location.hash);
       })();
     </script>
   </head>
