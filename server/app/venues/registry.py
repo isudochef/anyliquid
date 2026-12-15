@@ -2,7 +2,7 @@
 
 Fees and funding intervals are copied from the funding-rate-arbitrage scanner
 (scanner/venues.py), where each was verified against venue docs/APIs. Rail
-numbers come from plan/Perp aggregator build brief.md sections 4, 6 and 7, plus
+numbers come from the build brief, plus
 live Relay quotes measured 2026-11-15:
   Arbitrum USDC -> Hyperliquid perps : $0 relayer fee ($20 and $300)
   Arbitrum USDC -> Lighter (existing): ~0.01%  ($0.02 on $20, $0.10 on $1000)

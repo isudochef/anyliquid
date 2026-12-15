@@ -2,7 +2,7 @@
 
 Log in with email, get a trading account on several perp DEXs behind one cash
 balance, and trade any market. A router picks the venue and moves cash into it
-just in time. Built from `plan/Perp aggregator build brief.md`. Venue access
+just in time. Venue access
 follows `../funding-rate-arbitrage/scanner`: Python, ccxt, and the official
 lighter-sdk.
 
@@ -54,7 +54,6 @@ is polled every 0.5 s because its l2Book WebSocket pushed only every 2 to 12 s.
 One upstream feed per asset is shared by all viewers and stops 30 s after the
 last one leaves.
 
-**How cash moves and each venue executes:** [docs/execution.md](docs/execution.md).
 
 ```
 browser (Privy embedded wallet / dev wallet)
