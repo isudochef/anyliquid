@@ -131,6 +131,29 @@ async def finish_and_send(signed_b64: str, owner: Pubkey, blockhash: str,
     raise DepositFailed(f"{what} not confirmed in 40s")
 
 
+BLOCKHASH_TRIES = 3
+
+
+async def sign_and_send(job, owner: Pubkey, req_id: str, label: str, build, what: str):
+    """Build a transaction, have the user sign it, broadcast it. Returns (signature,
+    whatever build() returned third).
+
+    A Solana transaction is only valid for about a minute after it is built (its
+    recent blockhash expires). If signing took longer than that, say because the
+    app was in the background, the network answers BlockhashNotFound: build a
+    fresh transaction and ask again instead of failing the transfer."""
+    for attempt in range(BLOCKHASH_TRIES):
+        tx_b64, bh, extra = await build()
+        res = await job.ask({"kind": "sign", "requests": [{
+            "id": req_id, "kind": "solana_transaction", "transaction_b64": tx_b64, "label": label}]})
+        try:
+            return await finish_and_send(res[req_id], owner, bh, what), extra
+        except DepositFailed as e:
+            if "lockhash" not in str(e) or attempt == BLOCKHASH_TRIES - 1:
+                raise
+            log.info("%s: blockhash expired before it was signed, rebuilding (try %d)", what, attempt + 2)
+
+
 SOL_FLOOR = 0.0025          # covers rent for any account a first deposit / exit may create
 SOL_DRIP = 0.003
 
@@ -437,11 +460,10 @@ class PacificaDriver(VenueDriver):
         except Exception as e:
             log.warning("SOL top-up skipped: %s", e)
             ctx.note(sol_drip_error=str(e)[:200])
-        tx_b64, bh = await build_deposit_tx(owner, amount)
-        res = await job.ask({"kind": "sign", "requests": [{
-            "id": "pacifica_deposit", "kind": "solana_transaction", "transaction_b64": tx_b64,
-            "label": f"Deposit ${amount:,.2f} into Pacifica"}]})
-        sig = await finish_and_send(res["pacifica_deposit"], owner, bh)
+        async def build():
+            return (*await build_deposit_tx(owner, amount), None)
+        sig, _ = await sign_and_send(job, owner, "pacifica_deposit", f"Deposit ${amount:,.2f} into Pacifica",
+                                     build, "Pacifica deposit")
         self.forget_parked(user)
         ctx.note(solana_deposit_sig=sig, deposited=amount)
         await self.wait_credit(user, ctx, timeout_s=180)
@@ -506,15 +528,14 @@ class PacificaDriver(VenueDriver):
             await ensure_sol(owner)              # precaution only: the sponsor pays the fee
         except Exception as e:
             log.warning("SOL top-up skipped: %s", e)
-        q = await relay_exit_quote(str(owner), user["address"], units)
-        ixs = [_ix_from_relay(i) for s_ in q["steps"] for it in s_["items"]
-               for i in it["data"]["instructions"]]
-        tx_b64, bh = await build_sponsored_tx(owner, ixs)
-        ctx.note(relay_request_id=q["steps"][0].get("requestId"))
-        res = await job.ask({"kind": "sign", "requests": [{
-            "id": "solana_exit", "kind": "solana_transaction", "transaction_b64": tx_b64,
-            "label": f"Move {have:,.2f} USDC from Solana to your cash"}]})
-        sig = await finish_and_send(res["solana_exit"], owner, bh, "Solana transfer to Relay")
+        async def build():                       # a fresh Relay quote with each fresh transaction
+            q = await relay_exit_quote(str(owner), user["address"], units)
+            ixs = [_ix_from_relay(i) for s_ in q["steps"] for it in s_["items"]
+                   for i in it["data"]["instructions"]]
+            ctx.note(relay_request_id=q["steps"][0].get("requestId"))
+            return (*await build_sponsored_tx(owner, ixs), q)
+        sig, q = await sign_and_send(job, owner, "solana_exit", f"Move {have:,.2f} USDC from Solana to your cash",
+                                     build, "Solana transfer to Relay")
         ctx.note(solana_exit_sig=sig)
         from .. import cash as _cash
         rid = q["steps"][0].get("requestId")
