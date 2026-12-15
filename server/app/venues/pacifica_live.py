@@ -220,10 +220,32 @@ def bind_message(agent_pub: str) -> tuple[dict, str]:
     return header, _canon.prepare_message(header, {"agent_wallet": agent_pub})
 
 
+RATE_LIMIT_WAITS_S = (1.5, 3, 6)      # Pacifica answers 429 when one IP asks too fast: wait and ask again
+
+
 async def api_get(path: str, account: str):
     async with httpx.AsyncClient(timeout=15) as c:
-        r = await c.get(f"{API}/{path}", params={"account": account})
+        for wait in (*RATE_LIMIT_WAITS_S, None):
+            r = await c.get(f"{API}/{path}", params={"account": account})
+            if r.status_code != 429 or wait is None:
+                break
+            await asyncio.sleep(wait)
     return r.json()
+
+
+async def unhurried(call):
+    """Run a signed Pacifica call (a coroutine factory), retrying when it is
+    rate-limited. A 429 means the request was turned away before the exchange
+    looked at it, so sending it again cannot place an order twice."""
+    for wait in (*RATE_LIMIT_WAITS_S, None):
+        try:
+            return await call()
+        except ccxt.BaseError as e:
+            limited = isinstance(e, (ccxt.RateLimitExceeded, ccxt.DDoSProtection)) or " 429 " in f" {e} "
+            if not limited or wait is None:
+                raise
+            log.info("pacifica rate limit, retrying in %ss: %s", wait, str(e)[:120])
+            await asyncio.sleep(wait)
 
 
 class PacificaTrader:
@@ -266,11 +288,11 @@ class PacificaTrader:
         vm = self.hub.market(asset, "pacifica")
         try:
             if not reduce_only:
-                await self.ex.set_leverage(int(leverage), vm.symbol)
+                await unhurried(lambda: self.ex.set_leverage(int(leverage), vm.symbol))
             amount = float(self.ex.amount_to_precision(vm.symbol, qty))
             before = await self._qty(vm.native)
-            o = await self.ex.create_order(vm.symbol, "market", side, amount, None,
-                                           {"reduceOnly": True} if reduce_only else {})
+            o = await unhurried(lambda: self.ex.create_order(
+                vm.symbol, "market", side, amount, None, {"reduceOnly": True} if reduce_only else {}))
             oid = str(o.get("id"))
             fill = None
             for _ in range(16):            # response is just {order_id}: read the fills back
