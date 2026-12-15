@@ -4,6 +4,7 @@ import { apr, compact, px } from "../format";
 import { AssetAvatar, Ic, VenueIcon } from "./Icons";
 import { PriceChart } from "./PriceChart";
 import { PositionCard } from "./Positions";
+import { FundingPanel } from "./FundingPanel";
 import type { Tradable } from "./Home";
 
 type Stats = { mark: number | null; index: number | null; open_interest_usd: number | null;
@@ -31,7 +32,7 @@ export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, rende
     onClose: (p: Position) => void; busy: boolean }) {
   const snap = useLive(m.asset);
   const [side, setSide] = useState<"buy" | "sell" | null>(initialSide ?? null);
-  const [tab, setTab] = useState<"venues" | "position" | "about">(positions.length ? "position" : "venues");
+  const [tab, setTab] = useState<"venues" | "funding" | "position" | "about">(positions.length ? "position" : "venues");
   const [copied, setCopied] = useState(false);
   // Pre-fetch balances, order books and bridge fees on the server so the trade
   // screen prices as soon as a size is typed (it otherwise takes 1-3 s).
@@ -89,8 +90,9 @@ export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, rende
 
       <PriceChart asset={m.asset} live={ref} />
 
-      <nav className="tabs3 sub">
+      <nav className="tabs3 sub four">
         <button className={tab === "venues" ? "on" : ""} onClick={() => setTab("venues")}>Exchanges ({m.tradable.length})</button>
+        <button className={tab === "funding" ? "on" : ""} onClick={() => setTab("funding")}>Funding</button>
         <button className={tab === "position" ? "on" : ""} onClick={() => setTab("position")}>Position{positions.length ? ` (${positions.length})` : ""}</button>
         <button className={tab === "about" ? "on" : ""} onClick={() => setTab("about")}>About</button>
       </nav>
@@ -119,6 +121,7 @@ export function AssetScreen({ m, cfg, positions, watched, onWatch, onBack, rende
           })}
           <p className="note">Every order goes to the exchange where it costs least: fees, price and funding, plus moving your cash there.</p>
         </>}
+        {tab === "funding" && <FundingPanel asset={m.asset} cfg={cfg} tradable={m.tradable} />}
         {tab === "position" && (positions.length
           ? positions.map(p => <PositionCard key={p.venue} p={p} venueName={name(p.venue)} busy={busy} onClose={onClose} />)
           : <div className="empty">No open {m.asset} position.<br />Go long if you think it rises, short if it falls.</div>)}

@@ -779,3 +779,29 @@ body:has(.sheet-backdrop) { overflow: hidden; }          /* the page doesn't scr
 .ps-actions button { font-size: 17px; gap: 8px; }
 .ps-grid b.name { font-family: inherit; font-weight: 600; }
 .ps-grid b .unit { font-family: "IBM Plex Sans", system-ui, sans-serif; font-size: 14px; font-weight: 600; color: var(--ink-2); letter-spacing: 0; }
+
+/* Funding tab on a market: holding cost across the whole perp market (FundingPanel.tsx) */
+.tabs3.four { grid-template-columns: 1.5fr 1fr 1fr 1fr; }
+.tabs3.sub.four button { font-size: 17px; white-space: nowrap; }
+.fund-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 0 4px; }
+.fund-controls .seg button { padding: 7px 12px; font-size: 15px; }
+.fund-controls .chips { gap: 6px; }
+.fund-controls .chips button { padding: 7px 11px; font-size: 15px; border-radius: 10px; border-width: 2px; }
+.fund-size { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 10px; flex: 1; min-width: 90px;
+  background: var(--surface); border: 2px solid var(--edge); border-radius: 10px; font-family: var(--mono); font-weight: 600; }
+.fund-size input { width: 100%; min-width: 0; background: none; border: 0; outline: none; font: inherit; color: var(--text); }
+.fund-answer { background: var(--sign); border: 2px solid var(--edge); border-radius: 12px; box-shadow: var(--shadow-sm);
+  padding: 14px 16px; margin: 12px 0 4px; display: grid; gap: 6px; }
+.fund-answer .muted { color: var(--ink-2); }
+.fund-best { display: flex; align-items: center; gap: 10px; font-size: 20px; }
+.fund-best b { font-family: var(--display); font-weight: 800; text-transform: uppercase; letter-spacing: .02em; font-size: 24px; }
+.fund-best span { margin-left: auto; font-family: var(--mono); font-weight: 600; color: var(--text); }
+.fund-best .vicon { border-radius: 6px; }
+.fund-ref { margin: 12px 0 0; display: grid; gap: 6px; }
+.fund-ref > div { display: flex; justify-content: space-between; gap: 12px; }
+.fund-ref dt { color: var(--muted); }
+.fund-ref dd { margin: 0; font-family: var(--mono); font-weight: 600; }
+.fund-ext .vlogo { box-shadow: 0 0 0 2px var(--line); }
+.fund-mono { font-family: var(--display); font-weight: 800; font-size: 20px; color: var(--muted); }
+.fund-tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+.fund-credit a { color: var(--text); font-weight: 600; text-decoration: underline; }

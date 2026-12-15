@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, candles, cash, gasless, history, logos, maintenance, outside, rails, refill, router, tpsl
+from . import auth, candles, cash, coingecko, gasless, history, logos, maintenance, outside, rails, refill, router, tpsl
 from .accounts import Accounts
 from .config import settings
 from .db import db
@@ -271,6 +271,18 @@ def ops_gas():
 async def markets():
     await hub.ready.wait()
     return {"updated_at": hub.updated_at, "assets": hub.listing()}
+
+
+@app.get("/api/funding/{asset}")
+async def funding(asset: str):
+    """Public: funding, premium to index and open interest for `asset` on the
+    exchanges we route to and on the rest of the market, with CoinGecko's spot
+    price and the Solana onchain price (CoinGecko API: app/coingecko.py)."""
+    await hub.ready.wait()
+    out = await coingecko.board(hub, asset)
+    if not out:
+        raise HTTPException(404, f"unknown asset {asset}")
+    return out
 
 
 _compare_cache: dict[tuple, tuple[float, dict]] = {}

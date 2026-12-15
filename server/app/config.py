@@ -63,6 +63,11 @@ class Settings:
     lighter_integrator_fee_bps: float = _f("LIGHTER_INTEGRATOR_FEE_BPS", 0)
     lighter_api_key_index: int = int(os.environ.get("LIGHTER_API_KEY_INDEX", 4))
 
+    # CoinGecko API (app/coingecko.py): market-wide funding, spot and Solana onchain
+    # prices. Works without a key at a few calls a minute, minus the onchain data.
+    coingecko_api_key: str = os.environ.get("COINGECKO_API_KEY", "")
+    coingecko_plan: str = os.environ.get("COINGECKO_PLAN", "demo").lower()   # demo | pro (paid and hackathon keys)
+
     # Routing.
     funding_horizon_h: float = _f("ROUTER_FUNDING_HOURS", 8)   # funding shown over this horizon
     wait_cost_per_s: float = _f("ROUTER_WAIT_COST_PER_S", 0.0)  # $ penalty per second of ETA (0 = rank on cost only)
