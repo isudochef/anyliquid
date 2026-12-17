@@ -433,9 +433,11 @@ class JobRunner:
                 detail = None
             else:
                 detail = await self.acc.driver(venue).withdraw(j, user, send, ctx)
-        except Exception:
-            if not cash.move_sent(move_id):
-                cash.update_move(move_id, "cancelled")
+        except Exception as e:
+            if cash.close_failed(move_id) == "parked" and isinstance(e, (DepositFailed, JobFailed)):
+                # the exchange paid out and the second hop stopped: say where the money is
+                raise DepositFailed(f"{e}. Your money is safe in your own {cfg.chain} wallet: "
+                                    "Move to cash sends it on.") from e
             raise
         j.done(s, detail or f"${ctx.receive:,.2f} added to cash")
         return ctx.receive
@@ -524,11 +526,13 @@ class JobRunner:
             moved.append({"venue": v, "amount": parked, "fee": fee, "received": ctx.receive,
                           "parked": True})
         except (DepositFailed, JobFailed) as e:
-            if not cash.move_sent(move_id):
-                cash.update_move(move_id, "cancelled")
+            cash.close_failed(move_id)
             s["status"], s["detail"] = "failed", str(e)
             j.save()
             failed.append(v)
+        except Exception:                # crashed: still settle the move before the caller logs it
+            cash.close_failed(move_id)
+            raise
 
     async def _withdraw_one(self, j: Job, s: dict, v: str, send: float, pq: dict,
                             moved: list, failed: list, base: float, group: dict) -> None:

@@ -27,7 +27,7 @@ from ..db import db
 from ..evm_chain import KATANA
 from . import katana_api as K
 from .base import AccountState, Fill, Position
-from .driver import DepositFailed, FundCtx, VenueDriver
+from .driver import DepositFailed, FundCtx, Midway, VenueDriver
 
 log = logging.getLogger("katana")
 
@@ -101,6 +101,7 @@ class KatanaTrader:
 
 class KatanaDriver(VenueDriver):
     id = "katana"
+    midway = Midway(KATANA, K.VBUSDC, 6, "USDC")                   # Katana Perps pays out vbUSDC on Katana
     onboard_before_funding = True       # association is needed to read the account
 
     def __init__(self, hub):
@@ -264,25 +265,4 @@ class KatanaDriver(VenueDriver):
                 raise DepositFailed("Katana Perps hasn't paid out to your Katana wallet yet; it will "
                                     "be moved to cash when it lands")
             await asyncio.sleep(2)
-        ctx.note(katana_vbusdc=have / 1e6)
-        await KATANA.ensure_gas(addr)
-        q = await KATANA.relay_exit_quote(K.VBUSDC, addr, have)
-        ctx.note(relay_request_id=q["requestId"])
-        res = await job.ask({"kind": "transactions",
-                             "label": f"Move {have / 1e6:,.2f} USDC from Katana to your cash",
-                             "transactions": rails.relay_transactions(q)})
-        ctx.note(katana_exit_tx=res.get("hashes"))
-        t1 = time.time()
-        while time.time() - t1 < 300:
-            s = await cash.relay_status(q["requestId"])
-            if s == "success":
-                break
-            if s in ("refund", "failure"):
-                raise DepositFailed("Relay refunded the transfer to your Katana wallet")
-            await asyncio.sleep(1.5)
-        else:
-            raise DepositFailed("Relay has not filled the transfer yet; it will settle or refund")
-        ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])
-        ctx.note(receive=ctx.receive)
-        await self.wait_cash(user, ctx, timeout_s=120)
-        return f"${ctx.receive:,.2f} back in your cash ({time.time() - t0:.0f}s)"
+        return await self.wallet_to_cash(job, user, ctx, have, t0)

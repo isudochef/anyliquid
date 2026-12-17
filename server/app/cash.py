@@ -115,13 +115,63 @@ def move_sent(move_id: int) -> bool:
     return bool(row and json.loads(row["meta"] or "{}").get("sent"))
 
 
+# ---- where a transfer's money is --------------------------------------------
+# Most exits take two hops: the exchange pays out to the user's own wallet on
+# its network, then that wallet sends the money through the bridge to cash. A
+# move records which hop the money is on (meta["leg"], written by FundCtx):
+#
+#   out      left the source (the exchange is paying out, or a one-hop transfer
+#            is on its way): in flight, counts as in transit
+#   wallet   at rest in the user's own wallet between the hops. Nothing is
+#            moving: the money is read live from that wallet (driver.parked)
+#            and Move to cash sends it on. Never counted as in transit.
+#   bridge   the wallet's transfer into the bridge is broadcast: in flight
+#            again, and Relay knows how it ends
+#
+# A move therefore always ends: done (arrived), refunded (the bridge sent it
+# back), cancelled (nothing ever left) or parked (stopped at rest in the wallet).
+# Moves written before legs were recorded: leg 1 and leg 2 each left a marker.
+_LEG1_MARKS = ("pacifica_withdraw", "arcus_withdrawal_id", "monad_withdraw_tx", "katana_withdrawal_id")
+_LEG2_MARKS = ("exit_tx", "solana_exit_sig", "bsc_tx", "robinhood_exit_tx", "monad_exit_tx", "katana_exit_tx")
+
+
+def leg(meta: dict) -> str | None:
+    """out | wallet | bridge, or None when nothing has left yet."""
+    if meta.get("leg"):
+        return meta["leg"]
+    if not meta.get("sent"):
+        return None
+    two_hop = any(k in meta for k in _LEG1_MARKS) or meta.get("route") == "bsc"
+    if two_hop and meta.get("relay_request_id"):
+        # the bridge quote was taken once the payout had landed; without a
+        # broadcast transaction that quote was never used
+        return "bridge" if any(meta.get(k) for k in _LEG2_MARKS) else "wallet"
+    return "out"
+
+
+def close_failed(move_id: int) -> str | None:
+    """A transfer's job gave up. Settle the move by where its money is: never
+    left -> cancelled; at rest in the user's wallet between hops -> parked.
+    Money in flight stays pending: the reconciler follows it to the end.
+    Returns the status written, if any."""
+    row = db.one("SELECT status, meta FROM moves WHERE id=?", (move_id,))
+    if not row or row["status"] not in ("pending", "stuck"):
+        return None
+    meta = json.loads(row["meta"] or "{}")
+    status = "cancelled" if not meta.get("sent") else "parked" if leg(meta) == "wallet" else None
+    if status:
+        update_move(move_id, status)
+    return status
+
+
 def in_transit(user_id: int) -> float:
-    """Value sent but not yet credited, at the amount expected to land."""
+    """Value in flight: sent and not yet credited, at the amount expected to
+    land. Money at rest in the user's wallet between hops is not in flight."""
     total = 0.0
     for m in db.q("SELECT * FROM moves WHERE user_id=? AND status IN ('pending','stuck') "
                   "AND src != 'external'", (user_id,)):
         meta = json.loads(m["meta"] or "{}")
-        if meta.get("sent"):        # only counts once it has left cash
+        if meta.get("sent") and leg(meta) != "wallet":
             total += meta.get("receive", m["amount"] - m["fee"])
     return total
 
@@ -144,15 +194,24 @@ async def relay_status(request_id: str) -> str:
 
 
 # ---- reconciler ----------------------------------------------------------
-class Reconciler:
-    """Settles transfers whose job is gone (server restart) or that stalled.
+PARKED_SHARE = 0.9          # this much of a transfer sitting in the wallet between hops = it stopped there
+UNUSED_QUOTE_S = 900        # a bridge request still unseen by Relay this long after sending never got its money
 
-    For each pending/stuck move that has left cash:
-      * Relay rails: ask Relay. success -> done; refund/failure -> 'refunded'
-        (the money is back in the user's wallet; Relay refunds on origin).
-      * Venue-native rails (Aster bridge, Lighter intent): the venue equity
-        recorded before the deposit vs now.
-      * Past STUCK_AFTER_S with no answer -> 'stuck', surfaced to the user.
+
+class Reconciler:
+    """Settles every transfer whose job is gone (it failed, or the server
+    restarted), by where the money actually is. Each pending move ends:
+
+      * nothing ever left                      -> cancelled
+      * at rest in the user's wallet between   -> parked (read live from the
+        two hops                                  wallet; Move to cash sends it on)
+      * in the bridge: ask Relay               -> done | refunded
+      * the exchange is still paying out       -> parked once the payout shows in
+                                                  the wallet, done if it went
+                                                  straight to cash
+      * deposit by a venue-native rail         -> done once the venue shows it
+      * none of these yet, past STUCK_AFTER_S  -> stuck: still watched, and the
+                                                  only state that stays open
     """
 
     def __init__(self, accounts):
@@ -177,24 +236,53 @@ class Reconciler:
                     "WHERE m.status IN ('pending','stuck') AND m.created_at < ?",
                     (time.time() - 60,))
         for m in rows:
+            if active_jobs and m["ref"] in active_jobs:
+                continue                                  # its job is still driving it
             meta = json.loads(m["meta"] or "{}")
-            if not meta.get("sent") or (active_jobs and m["ref"] in active_jobs):
-                continue
-            user = {"id": m["user_id"], "address": m["address"]}
-            status = None
-            if meta.get("relay_request_id"):
-                s = await relay_status(meta["relay_request_id"])
-                status = {"success": "done", "refund": "refunded", "failure": "refunded"}.get(s)
-            elif m["dst"] == "cash" and "cash_before" in meta:      # venue withdrawal
-                if await self.acc.cash(user) >= meta["cash_before"] + meta.get("receive", 0) * 0.97:
-                    status = "done"
-            elif m["dst"] in self.acc.venues() and "equity_before" in meta:
-                st = await self.acc.venue_state(user, m["dst"])
-                if st.equity >= meta["equity_before"] + meta.get("receive", 0) * 0.97:
-                    status = "done"
+            user = db.one("SELECT * FROM users WHERE id=?", (m["user_id"],)) or \
+                {"id": m["user_id"], "address": m["address"]}
+            status = await self._settle(m, meta, user)
             if status:
                 update_move(m["id"], status)
                 log.info("move %s -> %s", m["id"], status)
             elif time.time() - m["created_at"] > STUCK_AFTER_S.get(m["rail"], 1800) \
                     and m["status"] != "stuck":
                 update_move(m["id"], "stuck")
+
+    async def _settle(self, m: dict, meta: dict, user: dict) -> str | None:
+        """The move's final status if its money has come to rest, else None."""
+        if not meta.get("sent"):
+            return "cancelled"                            # the job is gone and nothing ever left
+        where, to_cash = leg(meta), m["dst"] == "cash"
+        if where == "wallet":
+            return "parked"
+        if meta.get("relay_request_id"):
+            s = await relay_status(meta["relay_request_id"])
+            status = {"success": "done", "refund": "refunded", "failure": "refunded"}.get(s)
+            if not status and to_cash and s in ("waiting", "unknown") \
+                    and time.time() - meta.get("sent_at", m["created_at"]) > UNUSED_QUOTE_S \
+                    and await self._in_wallet(m, meta, user):
+                return "parked"                           # the wallet's transfer never reached the bridge
+            return status
+        if to_cash:
+            if "cash_before" in meta and \
+                    await self.acc.cash(user) >= meta["cash_before"] + meta.get("receive", 0) * 0.97:
+                return "done"
+            if await self._in_wallet(m, meta, user):
+                return "parked"                           # the payout landed after the job gave up
+            return None
+        if m["dst"] in self.acc.venues() and "equity_before" in meta:
+            st = await self.acc.venue_state(user, m["dst"])
+            if st.equity >= meta["equity_before"] + meta.get("receive", 0) * 0.97:
+                return "done"
+        return None
+
+    async def _in_wallet(self, m: dict, meta: dict, user: dict) -> bool:
+        """Is this exit's money sitting in the user's wallet on the exchange's network?"""
+        if not settings.live or m["src"] not in self.acc.venues():
+            return False
+        try:
+            have = await self.acc.driver(m["src"]).parked(user, max_age_s=0)
+        except Exception:
+            return False
+        return have >= max(1.0, meta.get("receive", m["amount"] - m["fee"]) * PARKED_SHARE)

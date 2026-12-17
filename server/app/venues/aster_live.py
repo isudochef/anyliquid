@@ -36,7 +36,7 @@ from ..auth import decrypt, encrypt, new_agent_key
 from ..config import ARB_USDC, ARBITRUM_CHAIN_ID
 from ..db import db
 from .base import AccountState, Fill, Position
-from .driver import DepositFailed, FundCtx, VenueDriver
+from .driver import DepositFailed, FundCtx, Midway, VenueDriver
 
 API = "https://fapi.asterdex.com"
 BRIDGE = "0x9E36CB86a159d479cEd94Fa05036f235Ac40E1d5"
@@ -271,6 +271,7 @@ class AsterTrader:
 
 class AsterDriver(VenueDriver):
     id = "aster"
+    midway = Midway(bsc.BSC, bsc.BSC_USDC, 18, "USDC")             # the BNB Chain exit route pays out there
     onboard_before_funding = True
 
     def _make_trader(self, user):
@@ -426,29 +427,7 @@ class AsterDriver(VenueDriver):
                                     "in your wallet there")
             await asyncio.sleep(2)
         ctx.note(bsc_arrived=units / 1e18, bsc_arrived_s=round(time.time() - t0, 1))
-        drip = await bsc.ensure_gas(addr)
-        if drip:
-            ctx.note(bsc_gas_drip=drip)
-        q = await bsc.relay_exit_quote(addr, units)
-        ctx.note(relay_request_id=q["requestId"])
-        res = await job.ask({"kind": "transactions",
-                             "label": f"Move {units / 1e18:,.2f} USDC from BNB Chain to your cash",
-                             "transactions": _rails.relay_transactions(q)})
-        ctx.note(bsc_tx=res.get("hashes"))
-        t1 = time.time()
-        while time.time() - t1 < 300:
-            s = await _cash.relay_status(q["requestId"])
-            if s == "success":
-                break
-            if s in ("refund", "failure"):
-                raise DepositFailed("Relay refunded the transfer to your wallet on BNB Chain")
-            await asyncio.sleep(1.5)
-        else:
-            raise DepositFailed("Relay has not filled the transfer yet; it will settle or refund")
-        ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])
-        ctx.note(receive=ctx.receive, relay_s=round(time.time() - t1, 1))
-        await self.wait_cash(user, ctx, timeout_s=120)
-        return f"${ctx.receive:,.2f} back in your cash (via BNB Chain, {time.time() - t0:.0f}s after Aster)"
+        return await self.wallet_to_cash(job, user, ctx, units, t0)
 
     async def onboard(self, job, user):
         agent_addr, agent_key = new_agent_key()

@@ -11,6 +11,12 @@ The job runner only ever talks to this interface:
 A deposit is the only multi-party step: the job asks the browser to sign /
 send something, records what was sent on the move row (so the reconciler can
 finish it after a restart), then waits until the venue shows the credit.
+
+Most exits take two hops: the exchange pays out to the user's own wallet on
+its network (the Midway), then that wallet sends the money through the bridge
+to cash. FundCtx records which hop the money is on (sent / resting / bridging,
+see cash.leg), so a transfer that stops between the hops is closed as parked,
+with the money read live from that wallet, and is never left "in transit".
 """
 
 import asyncio
@@ -42,11 +48,29 @@ class FundCtx:
     relay_id: str | None = None
 
     def sent(self, **meta) -> None:
-        """Money has left cash: the reservation becomes a real debit and the
-        amount now counts as in-transit in the user's equity."""
+        """Money has left its source: the reservation becomes a real debit and
+        the amount now counts as in-transit in the user's equity."""
         cash.release(self.reservation_id, "consumed")
         self.reservation_id = None
-        cash.update_move(self.move_id, sent=True, sent_at=time.time(), **meta)
+        cash.update_move(self.move_id, sent=True, sent_at=time.time(), leg="out", **meta)
+
+    def resting(self, **meta) -> None:
+        """Between the hops of an exit: the money is at rest in the user's own
+        wallet on the exchange's network. It is read live from there
+        (driver.parked), so from here it does not count as in transit; if the
+        transfer stops now, the move closes as parked."""
+        cash.update_move(self.move_id, leg="wallet", **meta)
+
+    def bridging(self, relay_request_id: str | None, **meta) -> None:
+        """The wallet's transfer into the bridge is broadcast: in flight again,
+        and from here Relay knows how it ends. Only now is the Relay request
+        tied to the move: a quote that was never paid into says nothing."""
+        self.relay_id = relay_request_id
+        if relay_request_id and self.group is not None:
+            self.group["relay"][self.move_id] = self      # read live: receive can be revised
+        if not cash.move_sent(self.move_id):
+            meta["sent_at"] = time.time()
+        cash.update_move(self.move_id, sent=True, leg="bridge", relay_request_id=relay_request_id, **meta)
 
     def note(self, **meta) -> None:
         if meta.get("relay_request_id"):
@@ -54,6 +78,16 @@ class FundCtx:
             if self.group is not None:
                 self.group["relay"][self.move_id] = self      # read live: receive can be revised
         cash.update_move(self.move_id, **meta)
+
+
+@dataclass(frozen=True)
+class Midway:
+    """Where an exchange's withdrawals come to rest before the bridge: a token
+    in the user's own wallet on the exchange's network."""
+    chain: object               # evm_chain.EvmChain
+    token: str
+    decimals: int
+    symbol: str
 
 
 def new_exit_group() -> dict:
@@ -78,6 +112,8 @@ async def _group_landed(ctx: FundCtx) -> float:
 class VenueDriver:
     id = ""
     onboard_before_funding = False   # Aster: agent approval works pre-deposit; needed to read balance
+    midway: Midway | None = None     # two-hop exits: the wallet the exchange pays out to
+    deposit_uses_parked = False      # deposit() can fund a trade from money parked in that wallet
 
     def __init__(self, hub):
         self.hub = hub
@@ -108,10 +144,71 @@ class VenueDriver:
         raise NotImplementedError
 
     async def parked(self, user: dict, max_age_s: float = 30) -> float:
-        """USDC already one hop from this venue (e.g. in the user's Solana
-        wallet after a Pacifica deposit stopped halfway). deposit() uses it
-        before moving new cash, so the router counts it as funding."""
-        return 0.0
+        """The user's money one hop from this venue: in their own wallet on its
+        network, after a deposit or an exit stopped halfway. Read from the chain
+        (cached briefly: the portfolio polls every few seconds)."""
+        m = self.midway
+        if not m:
+            return 0.0
+        cache = self.__dict__.setdefault("_parked", {})
+        hit = cache.get(user["id"])
+        if hit and time.time() - hit[0] < max_age_s:
+            return hit[1]
+        try:
+            v = await m.chain.token_units(m.token, user["address"]) / 10 ** m.decimals
+        except Exception:                 # RPC hiccup: the last value, but never a stale one
+            return hit[1] if hit and time.time() - hit[0] < 60 else 0.0
+        cache[user["id"]] = (time.time(), v)
+        return v
+
+    def forget_parked(self, user: dict) -> None:
+        """The wallet balance just changed: read it fresh next time."""
+        self.__dict__.get("_parked", {}).pop(user["id"], None)
+
+    async def wallet_to_cash(self, job, user: dict, ctx: FundCtx, units: int, t0: float) -> str:
+        """Second hop of an exit, the same for every Midway: `units` of the
+        token in the user's wallet -> Relay -> their Arbitrum cash."""
+        m, addr = self.midway, user["address"]
+        amount = units / 10 ** m.decimals
+        ctx.resting(wallet_chain=m.chain.name, wallet_amount=amount)
+        try:
+            await m.chain.ensure_gas(addr)
+            q = await m.chain.relay_exit_quote(m.token, addr, units)
+            res = await job.ask({"kind": "transactions",
+                                 "label": f"Move {amount:,.2f} {m.symbol} from {m.chain.name} to your cash",
+                                 "transactions": rails.relay_transactions(q)})
+            ctx.bridging(q["requestId"], exit_tx=res.get("hashes"))
+            self.forget_parked(user)
+            t1 = time.time()
+            while time.time() - t1 < 300:
+                s = await cash.relay_status(q["requestId"])
+                if s == "success":
+                    break
+                if s in ("refund", "failure"):
+                    cash.update_move(ctx.move_id, "refunded")
+                    raise DepositFailed(f"Relay refunded the transfer to your wallet on {m.chain.name}")
+                await asyncio.sleep(1.5)
+            else:
+                raise DepositFailed("Relay has not filled the transfer yet; it will settle or refund")
+            ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])
+            ctx.note(receive=ctx.receive)
+            await self.wait_cash(user, ctx, timeout_s=120)
+            return f"${ctx.receive:,.2f} back in your cash ({time.time() - t0:.0f}s)"
+        finally:
+            self.forget_parked(user)
+
+    async def withdraw_parked(self, job, user: dict, ctx: FundCtx) -> str:
+        """Money left in the user's wallet on the exchange's network (a transfer
+        that stopped halfway) -> their Arbitrum cash. No exchange account or
+        exchange fee involved."""
+        m = self.midway
+        if not m:
+            raise DepositFailed("nothing parked for this exchange")
+        units = await m.chain.token_units(m.token, user["address"])
+        if units < 10 ** m.decimals:
+            raise DepositFailed(f"${units / 10 ** m.decimals:,.2f} {m.symbol} in your {m.chain.name} "
+                                "wallet: too little to move")
+        return await self.wallet_to_cash(job, user, ctx, units, time.time())
 
     async def withdraw(self, job, user: dict, amount: float, ctx: FundCtx) -> str:
         raise DepositFailed(f"withdrawing from {self.id} in-app is not built yet; "

@@ -109,8 +109,9 @@ async def build_deposit_tx(owner: Pubkey, amount: float) -> tuple[str, str]:
 
 
 async def finish_and_send(signed_b64: str, owner: Pubkey, blockhash: str,
-                          what: str = "Pacifica deposit") -> str:
-    """Add the sponsor's fee-payer signature (if any), check the user's, broadcast."""
+                          what: str = "Pacifica deposit", on_sent=None) -> str:
+    """Add the sponsor's fee-payer signature (if any), check the user's, broadcast.
+    on_sent(signature) runs as soon as the network has accepted it, before it confirms."""
     tx = Transaction.from_bytes(base64.b64decode(signed_b64))
     payer = fee_payer()
     if payer:
@@ -121,6 +122,8 @@ async def finish_and_send(signed_b64: str, owner: Pubkey, blockhash: str,
         raise DepositFailed("wallet did not sign the deposit")
     sig = await _rpc("sendTransaction", [base64.b64encode(bytes(tx)).decode(),
                                          {"encoding": "base64", "preflightCommitment": "confirmed"}])
+    if on_sent:
+        on_sent(sig)
     for _ in range(40):
         await asyncio.sleep(1)
         st = (await _rpc("getSignatureStatuses", [[sig]]))["value"][0]
@@ -134,7 +137,7 @@ async def finish_and_send(signed_b64: str, owner: Pubkey, blockhash: str,
 BLOCKHASH_TRIES = 3
 
 
-async def sign_and_send(job, owner: Pubkey, req_id: str, label: str, build, what: str):
+async def sign_and_send(job, owner: Pubkey, req_id: str, label: str, build, what: str, on_sent=None):
     """Build a transaction, have the user sign it, broadcast it. Returns (signature,
     whatever build() returned third).
 
@@ -147,7 +150,8 @@ async def sign_and_send(job, owner: Pubkey, req_id: str, label: str, build, what
         res = await job.ask({"kind": "sign", "requests": [{
             "id": req_id, "kind": "solana_transaction", "transaction_b64": tx_b64, "label": label}]})
         try:
-            return await finish_and_send(res[req_id], owner, bh, what), extra
+            return await finish_and_send(res[req_id], owner, bh, what,
+                                         on_sent and (lambda sig: on_sent(sig, extra))), extra
         except DepositFailed as e:
             if "lockhash" not in str(e) or attempt == BLOCKHASH_TRIES - 1:
                 raise
@@ -370,6 +374,7 @@ class PacificaTrader:
 
 class PacificaDriver(VenueDriver):
     id = "pacifica"
+    deposit_uses_parked = True       # deposit() takes USDC already in the Solana wallet
 
     def _owner(self, user) -> str:
         if not user.get("solana_address"):
@@ -545,7 +550,7 @@ class PacificaDriver(VenueDriver):
     async def _solana_to_cash_inner(self, job, user, owner: Pubkey, have: float, ctx: FundCtx,
                                     t0: float) -> str:
         units = int(have * 1e6)
-        ctx.note(solana_usdc=have)
+        ctx.resting(wallet_chain="Solana", wallet_amount=have, solana_usdc=have)
         try:
             await ensure_sol(owner)              # precaution only: the sponsor pays the fee
         except Exception as e:
@@ -554,11 +559,13 @@ class PacificaDriver(VenueDriver):
             q = await relay_exit_quote(str(owner), user["address"], units)
             ixs = [_ix_from_relay(i) for s_ in q["steps"] for it in s_["items"]
                    for i in it["data"]["instructions"]]
-            ctx.note(relay_request_id=q["steps"][0].get("requestId"))
             return (*await build_sponsored_tx(owner, ixs), q)
+
+        def broadcast(sig, q):                   # in flight from here: Relay knows how it ends
+            ctx.bridging(q["steps"][0].get("requestId"), solana_exit_sig=sig)
+            self.forget_parked(user)
         sig, q = await sign_and_send(job, owner, "solana_exit", f"Move {have:,.2f} USDC from Solana to your cash",
-                                     build, "Solana transfer to Relay")
-        ctx.note(solana_exit_sig=sig)
+                                     build, "Solana transfer to Relay", on_sent=broadcast)
         from .. import cash as _cash
         rid = q["steps"][0].get("requestId")
         t1 = time.time()
@@ -567,6 +574,7 @@ class PacificaDriver(VenueDriver):
             if s_ == "success":
                 break
             if s_ in ("refund", "failure"):
+                _cash.update_move(ctx.move_id, "refunded")
                 raise DepositFailed("Relay refunded the transfer to your Solana wallet")
             await asyncio.sleep(1.5)
         ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])

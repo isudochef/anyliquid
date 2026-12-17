@@ -32,7 +32,7 @@ from ..db import db
 from ..evm_chain import MONAD, call_uint, erc20_approve
 from . import perpl_api as P
 from .base import AccountState, Fill, Position
-from .driver import DepositFailed, FundCtx, VenueDriver
+from .driver import DepositFailed, FundCtx, Midway, VenueDriver
 
 log = logging.getLogger("perpl")
 ORDER_WAIT_S = 25
@@ -273,6 +273,7 @@ class PerplTrader:
 
 class PerplDriver(VenueDriver):
     id = "perpl"
+    midway = Midway(MONAD, P.AUSD, P.AUSD_DECIMALS, "AUSD")        # Perpl pays out AUSD on Monad
 
     def _make_trader(self, user):
         va = self.va(user)
@@ -401,23 +402,4 @@ class PerplDriver(VenueDriver):
             if time.time() - t0 > 90:
                 raise DepositFailed("the Perpl withdrawal hasn't reached your Monad wallet yet")
             await asyncio.sleep(1)
-        q = await MONAD.relay_exit_quote(P.AUSD, addr, have)
-        ctx.note(relay_request_id=q["requestId"], monad_ausd=have / 1e6)
-        res = await job.ask({"kind": "transactions",
-                             "label": f"Move {have / 1e6:,.2f} AUSD from Monad to your cash",
-                             "transactions": rails.relay_transactions(q)})
-        ctx.note(monad_exit_tx=res.get("hashes"))
-        t1 = time.time()
-        while time.time() - t1 < 300:
-            s = await cash.relay_status(q["requestId"])
-            if s == "success":
-                break
-            if s in ("refund", "failure"):
-                raise DepositFailed("Relay refunded the transfer to your wallet on Monad")
-            await asyncio.sleep(1.5)
-        else:
-            raise DepositFailed("Relay has not filled the transfer yet; it will settle or refund")
-        ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])
-        ctx.note(receive=ctx.receive)
-        await self.wait_cash(user, ctx, timeout_s=120)
-        return f"${ctx.receive:,.2f} back in your cash ({time.time() - t0:.0f}s)"
+        return await self.wallet_to_cash(job, user, ctx, have, t0)

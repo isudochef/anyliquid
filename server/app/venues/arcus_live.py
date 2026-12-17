@@ -33,7 +33,7 @@ from ..db import db
 from ..evm_chain import ROBINHOOD
 from . import arcus_api as A
 from .base import AccountState, Fill, Position
-from .driver import DepositFailed, FundCtx, VenueDriver
+from .driver import DepositFailed, FundCtx, Midway, VenueDriver
 
 TPSL_TTL_S = 28 * 86400      # TP/SL legs need a goodTilTime; tpsl.refresh re-places them
 TPSL_BOUND = 0.09            # market leg's price bound vs its trigger (Arcus allows 10%)
@@ -271,6 +271,7 @@ class ArcusTrader:
 
 class ArcusDriver(VenueDriver):
     id = "arcus"
+    midway = Midway(ROBINHOOD, A.USDG, A.USDG_DECIMALS, "USDG")    # Arcus pays out USDG on Robinhood Chain
     onboard_before_funding = True     # access (invite code) is settled before money moves
 
     def __init__(self, hub):
@@ -504,25 +505,4 @@ class ArcusDriver(VenueDriver):
                 raise DepositFailed("the Arcus withdrawal hasn't reached your Robinhood Chain "
                                     "wallet yet; it will be moved to cash when it lands")
             await asyncio.sleep(1)
-        ctx.note(robinhood_usdg=have / 1e6)
-        await ROBINHOOD.ensure_gas(addr)
-        q = await ROBINHOOD.relay_exit_quote(A.USDG, addr, have)
-        ctx.note(relay_request_id=q["requestId"])
-        res = await job.ask({"kind": "transactions",
-                             "label": f"Move {have / 1e6:,.2f} USDG from Robinhood Chain to your cash",
-                             "transactions": rails.relay_transactions(q)})
-        ctx.note(robinhood_exit_tx=res.get("hashes"))
-        t1 = time.time()
-        while time.time() - t1 < 300:
-            s = await cash.relay_status(q["requestId"])
-            if s == "success":
-                break
-            if s in ("refund", "failure"):
-                raise DepositFailed("Relay refunded the transfer to your wallet on Robinhood Chain")
-            await asyncio.sleep(1.5)
-        else:
-            raise DepositFailed("Relay has not filled the transfer yet; it will settle or refund")
-        ctx.receive = float(q["details"]["currencyOut"]["amountFormatted"])
-        ctx.note(receive=ctx.receive)
-        await self.wait_cash(user, ctx, timeout_s=120)
-        return f"${ctx.receive:,.2f} back in your cash ({time.time() - t0:.0f}s)"
+        return await self.wallet_to_cash(job, user, ctx, have, t0)
