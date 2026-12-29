@@ -116,9 +116,8 @@ class EvmChain:
                 "originChainId": self.chain_id, "destinationChainId": ARBITRUM_CHAIN_ID,
                 "originCurrency": token, "destinationCurrency": ARB_USDC,
                 "tradeType": "EXACT_INPUT", "amount": str(units), "useDepositAddress": True}
-        headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
-        async with httpx.AsyncClient(timeout=20) as c:
-            d = (await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)).json()
+        from . import relay
+        _, d = await relay.quote(body)
         if "steps" not in d:
             raise ChainError(f"relay quote {self.name} -> cash: {d.get('message', d)}")
         return d

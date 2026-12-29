@@ -180,7 +180,7 @@ class KatanaDriver(VenueDriver):
     async def _quote_into_account(self, addr: str, spend_units: int) -> dict:
         """Relay EXACT_OUTPUT quote whose fill deposits into Katana Perps, sized
         so the USDC it needs fits in `spend_units` (as Arcus does)."""
-        headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
+        from .. import relay
         plain = await rails.relay_quote("katana", spend_units / 1e6, addr, addr)
         target = int(plain["details"]["currencyOut"]["amount"]) - 60_000
         good = None
@@ -192,10 +192,8 @@ class KatanaDriver(VenueDriver):
                     "originCurrency": ARB_USDC, "destinationCurrency": K.VBUSDC,
                     "amount": str(target), "tradeType": "EXACT_OUTPUT",
                     "txs": K.deposit_calls(addr, target)}
-            async with httpx.AsyncClient(timeout=20) as c:
-                r = await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)
-            d = r.json()
-            if r.status_code != 200:
+            status, d = await relay.quote(body)
+            if status != 200:
                 raise DepositFailed(f"Relay can't route to Katana Perps: {d.get('message', d)}")
             need = int(d["details"]["currencyIn"]["amount"])
             if need <= spend_units:

@@ -17,6 +17,7 @@ import httpx
 
 from .config import (ARB_USDC, ARBITRUM_CHAIN_ID, HL_CHAIN_ID, HL_PERPS_USDC,
                      LIGHTER_CHAIN_ID, LIGHTER_PERPS_USDC, settings)
+from . import relay
 from .venues.registry import VENUES, rail_for
 
 log = logging.getLogger(__name__)
@@ -77,23 +78,20 @@ def _relay_dest(venue: str, recipient: str | None) -> tuple[int, str, str]:
 
 
 async def relay_quote(venue: str, amount: float, user: str | None = None,
-                      recipient: str | None = None) -> dict:
+                      recipient: str | None = None, patient: bool = True) -> dict:
     chain, currency, rcpt = _relay_dest(venue, recipient)
     body = {"user": user or _DUMMY_EVM, "recipient": rcpt,
             "originChainId": ARBITRUM_CHAIN_ID, "destinationChainId": chain,
             "originCurrency": ARB_USDC, "destinationCurrency": currency,
             "amount": str(int(round(amount * 1e6))), "tradeType": "EXACT_INPUT"}
-    headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
-    async with httpx.AsyncClient(timeout=20) as c:
-        r = await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)
-    d = r.json()
-    if r.status_code != 200:
+    status, d = await relay.quote(body, patient)
+    if status != 200:
         raise RuntimeError(f"relay quote {venue}: {d.get('message', d)}")
     return d
 
 
 async def relay_pull_quote(venue: str, amount: float, user: str,
-                           lighter_index: int | None = None) -> dict:
+                           lighter_index: int | None = None, patient: bool = True) -> dict:
     """Relay intent from a venue back to the user's own Arbitrum wallet.
     The recipient is always the user's address: there is no parameter for it."""
     if venue == "hyperliquid":
@@ -108,11 +106,8 @@ async def relay_pull_quote(venue: str, amount: float, user: str,
         raise ValueError(f"no relay route out of {venue}")
     body = {**origin, "recipient": user, "destinationChainId": ARBITRUM_CHAIN_ID,
             "destinationCurrency": ARB_USDC, "tradeType": "EXACT_INPUT"}
-    headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
-    async with httpx.AsyncClient(timeout=20) as c:
-        r = await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)
-    d = r.json()
-    if r.status_code != 200:
+    status, d = await relay.quote(body, patient)
+    if status != 200:
         raise RuntimeError(f"relay quote {venue} -> cash: {d.get('message', d)}")
     return d
 
@@ -141,7 +136,7 @@ async def pull_quote(venue: str, amount: float) -> dict:
         fee, eta, source = *hit[1], "relay-live"
     elif venue == "hyperliquid":
         try:
-            d = await relay_pull_quote(venue, bucket, _DUMMY_EVM)
+            d = await relay_pull_quote(venue, bucket, _DUMMY_EVM, patient=False)   # estimate
             out = float(d["details"]["currencyOut"]["amountFormatted"])
             fee = max(0.0, bucket - out) * amount / bucket
             eta = float(d["details"].get("timeEstimate") or 2) + 6   # + Arbitrum confirmation
@@ -194,7 +189,7 @@ async def _relay_cost(venue: str, amount: float) -> tuple[float, float] | None:
     if hit and time.time() - hit[0] < _QUOTE_TTL:
         return hit[1]
     try:
-        d = await relay_quote(venue, bucket)
+        d = await relay_quote(venue, bucket, patient=False)                # estimate
         out = float(d["details"]["currencyOut"]["amountFormatted"])
         fee = max(0.0, bucket - out) + float((d["fees"].get("gas") or {}).get("amountUsd") or 0)
         res = (fee * amount / bucket, float(d["details"].get("timeEstimate") or 2) + 8)

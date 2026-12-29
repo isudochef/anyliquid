@@ -210,9 +210,8 @@ async def relay_exit_quote(owner: str, evm_user: str, units: int) -> dict:
             "originChainId": 792703809, "destinationChainId": ARBITRUM_CHAIN_ID,
             "originCurrency": str(USDC_MINT), "destinationCurrency": ARB_USDC,
             "amount": str(units), "tradeType": "EXACT_INPUT"}
-    headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
-    async with httpx.AsyncClient(timeout=20) as c:
-        d = (await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)).json()
+    from .. import relay
+    _, d = await relay.quote(body)
     if "steps" not in d:
         raise DepositFailed(f"relay quote Solana -> cash: {d.get('message', d)}")
     return d

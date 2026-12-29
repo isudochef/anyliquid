@@ -89,9 +89,8 @@ async def _bridge(origin_currency: str, amount_units: int, dest_chain: int, dest
             "destinationChainId": dest_chain, "originCurrency": origin_currency,
             "destinationCurrency": dest_currency, "amount": str(amount_units),
             "tradeType": "EXACT_INPUT"}
-    headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
-    async with httpx.AsyncClient(timeout=20) as c:
-        q = (await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)).json()
+    from . import relay
+    _, q = await relay.quote(body)
     if "steps" not in q:
         raise RuntimeError(f"relay quote for {label}: {q.get('message', q)}")
     rid = None

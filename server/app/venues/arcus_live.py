@@ -403,7 +403,7 @@ class ArcusDriver(VenueDriver):
     async def _quote_into_account(self, addr: str, spend_units: int) -> dict:
         """Relay EXACT_OUTPUT quote whose fill deposits into Arcus, sized so the
         USDC it needs fits in `spend_units`."""
-        headers = {"x-api-key": settings.relay_api_key} if settings.relay_api_key else {}
+        from .. import relay
         plain = await rails.relay_quote("arcus", spend_units / 1e6, addr, addr)
         out = plain["details"]["currencyOut"]
         target = int(out["amount"]) - 60_000          # destination calls cost ~$0.05 more
@@ -416,10 +416,8 @@ class ArcusDriver(VenueDriver):
                     "originCurrency": ARB_USDC, "destinationCurrency": A.USDG,
                     "amount": str(target), "tradeType": "EXACT_OUTPUT",
                     "txs": A.deposit_calls(addr, target)}
-            async with httpx.AsyncClient(timeout=20) as c:
-                r = await c.post(f"{settings.relay_api}/quote/v2", json=body, headers=headers)
-            d = r.json()
-            if r.status_code != 200:
+            status, d = await relay.quote(body)
+            if status != 200:
                 raise DepositFailed(f"Relay can't route to Arcus: {d.get('message', d)}")
             need = int(d["details"]["currencyIn"]["amount"])
             if need <= spend_units:
