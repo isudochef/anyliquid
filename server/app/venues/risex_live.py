@@ -1,8 +1,9 @@
 """RISEx live driver (see risex_api.py for the venue facts).
 
     onboard   (before any money moves) if the wallet has no RISEx access yet,
-              the user types an invite code and the wallet signs RISEx's
-              redeem sentence. Then the wallet signs EIP-712 RegisterSigner
+              the wallet signs RISEx's redeem sentence for our own referral
+              code (settings.risex_invite_code); only if that code is refused
+              is the user asked to type one. Then the wallet signs EIP-712 RegisterSigner
               once for a trading key we hold (it signs per-order permits; it
               cannot withdraw).
     deposit   one gasless USDC transfer on Arbitrum to the user's RISEx deposit
@@ -280,6 +281,11 @@ class RisexDriver(VenueDriver):
         self.venue = Venue(self.http)
         self.access: dict[int, bool] = {}            # user id -> has RISEx access (last read)
 
+    @property
+    def house_invite(self) -> str:
+        """Our own referral code; with it a new wallet is unlocked without typing one."""
+        return settings.risex_invite_code
+
     def _make_trader(self, user):
         return RisexTrader(self.hub, self.venue, user["address"],
                            R.Signer(decrypt(self.va(user)["agent_key_enc"])))
@@ -412,22 +418,25 @@ class RisexDriver(VenueDriver):
     async def _ensure_access(self, job, user) -> None:
         addr = user["address"].lower()
         error = None
-        for _ in range(INVITE_TRIES):
+        house = self.house_invite
+        for attempt in range(INVITE_TRIES + (1 if house else 0)):
             if await self.has_access(user):
                 return
-            res = await job.ask({"kind": "input", "id": "invite_code", "label": "RISEx invite code",
-                                 "message": "RISEx is invite-only for now. Enter an invite code from "
-                                            "a trader already on RISEx, then confirm it with your "
-                                            "wallet. It unlocks this account once; no money has "
-                                            "moved yet. By continuing you accept RISEx's terms "
-                                            "(rise.trade).",
-                                 "placeholder": "Invite code", "error": error})
+            ours = bool(house) and attempt == 0          # first our own code, silently
+            res = {"invite_code": house} if ours else \
+                await job.ask({"kind": "input", "id": "invite_code", "label": "RISEx invite code",
+                                     "message": "RISEx is invite-only for now. Enter an invite code from "
+                                                "a trader already on RISEx, then confirm it with your "
+                                                "wallet. It unlocks this account once; no money has "
+                                                "moved yet. By continuing you accept RISEx's terms "
+                                                "(rise.trade).",
+                                     "placeholder": "Invite code", "error": error})
             code = str(res.get("invite_code") or "").strip()
             if not code:
                 raise DepositFailed("RISEx needs an invite code to trade")
             sig = (await job.ask({"kind": "sign", "requests": [
                 {"id": "risex_invite", "kind": "message", "message": R.INVITE_MESSAGE.format(code=code),
-                 "label": "Confirm the RISEx invite code"}]})).get("risex_invite")
+                 "label": "Join RISEx" if ours else "Confirm the RISEx invite code"}]})).get("risex_invite")
             if not sig:
                 raise DepositFailed("invite code not confirmed in your wallet")
             r = await self.http.post(f"{settings.risex_web}/api/invite-verify", headers=R.UA,
@@ -439,6 +448,9 @@ class RisexDriver(VenueDriver):
                     e = {}
                 kind = e.get("code") if isinstance(e, dict) else None
                 if kind != "AlreadyExists":
+                    if ours:                     # our code stopped working: fall back to asking
+                        log.error("risex: our invite code was refused (%s): %s", r.status_code, r.text[:200])
+                        continue
                     error = ("That invite code doesn't exist." if kind == "NotFound" else
                              "That invite code can't be used anymore." if kind == "InvalidArgument" else
                              f"RISEx didn't accept that code ({(e or {}).get('message') or r.status_code}).")

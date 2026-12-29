@@ -178,7 +178,9 @@ async def _route(acc: Accounts, user: dict, asset: str, venue: str, side: str,
     r.needs_onboarding = not acc.onboarded(user, venue)
     if r.needs_onboarding:
         r.eta_s += ONBOARD_ETA_S.get(venue, 5)
-        if settings.live and getattr(acc.driver(venue), "access", {}).get(user["id"]) is False:
+        drv = acc.driver(venue)                # no access yet and no code of ours to unlock it
+        if settings.live and getattr(drv, "access", {}).get(user["id"]) is False \
+                and not getattr(drv, "house_invite", ""):
             r.tags.append("invite-code")     # shown, but only picked when chosen or the only one
     r.eta_s += 1   # order round trip
     r.total_cost = r.fee + r.builder_fee + rail_fee

@@ -117,6 +117,9 @@ class Settings:
     # trading only for these user ids until it's tested ("*" = everyone).
     risex_live: bool = _b("RISEX_LIVE", True)
     risex_users: str = os.environ.get("RISEX_USERS", "1").strip()
+    # Our referral code (rise.trade/invite/<code>). RISEx confirmed it unlocks any
+    # number of wallets, so nobody has to find a code. Empty = ask the user for one.
+    risex_invite_code: str = os.environ.get("RISEX_INVITE_CODE", "vtx6j3nx").strip()
     risex_api: str = os.environ.get("RISEX_API", "https://api.rise.trade")
     risex_web: str = os.environ.get("RISEX_WEB", "https://www.rise.trade")
     risex_bridge_api: str = os.environ.get("RISEX_BRIDGE_API", "https://api.bridge.risechain.com")
